@@ -1,27 +1,32 @@
 version: 2
+multi-ecosystem-groups:
+  dependencies:
+    schedule:
+      interval: weekly
+
 updates:
   - package-ecosystem: gomod
     directory: /
-    schedule:
-      interval: weekly
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
     cooldown:
       default-days: 1
   - package-ecosystem: npm
     directory: /e2e
-    schedule:
-      interval: weekly
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
     cooldown:
       default-days: 1
   - package-ecosystem: github-actions
     directory: /
-    schedule:
-      interval: weekly
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
     cooldown:
       default-days: 1
   - package-ecosystem: pip
     directory: /.github
-    schedule:
-      interval: weekly
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
     cooldown:
       default-days: 1
   # No `docker` entry: its anonymous lookups on public.ecr.aws for the
@@ -30,8 +35,8 @@ updates:
   # scripts/image-pins.py (the image-pins workflow) keeps those pins current.
   - package-ecosystem: docker-compose
     directory: /
-    schedule:
-      interval: weekly
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
     cooldown:
       default-days: 1
     # A major upgrade needs a data migration for existing pgdata volumes.
