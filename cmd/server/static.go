@@ -59,7 +59,7 @@ func serveCompressedAsset(w http.ResponseWriter, r *http.Request, root http.File
 	if err != nil {
 		return false
 	}
-	defer compressed.Close()
+	defer func() { _ = compressed.Close() }()
 	info, err := compressed.Stat()
 	if err != nil || info.IsDir() {
 		return false
@@ -68,7 +68,7 @@ func serveCompressedAsset(w http.ResponseWriter, r *http.Request, root http.File
 	if err != nil {
 		return false
 	}
-	defer source.Close()
+	defer func() { _ = source.Close() }()
 	original, err := source.Stat()
 	if err != nil || info.ModTime().Before(original.ModTime()) {
 		return false

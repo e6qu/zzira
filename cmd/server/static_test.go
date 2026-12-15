@@ -69,10 +69,13 @@ func TestStaticAssetRepresentations(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer reader.Close()
 				body, err = io.ReadAll(reader)
+				closeErr := reader.Close()
 				if err != nil {
 					t.Fatal(err)
+				}
+				if closeErr != nil {
+					t.Fatal(closeErr)
 				}
 			}
 			if tt.byteRange != "" {
