@@ -31,7 +31,7 @@ you need those files to survive server-container replacement.
 ## Run from source
 
 Use the Go version in [go.mod](../go.mod), Docker Compose for PostgreSQL, and
-Node.js 24 LTS for browser tests. Compose uses PostgreSQL 17.11; existing
+Node.js 24 LTS for browser tests. Compose uses PostgreSQL 17.12. Existing
 PostgreSQL 17 development volumes remain compatible.
 
 ```sh

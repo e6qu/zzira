@@ -71,7 +71,7 @@ test('mobile search brings the selected preview into view and returns focus', as
   await login(page);
   const search = page.getByRole('searchbox', { name: 'Search work in ZZ' });
   await search.fill(summary);
-  await search.press('Enter');
+  await page.getByRole('button', { name: 'Run work search', exact: true }).click();
   const result = page.locator(`[data-navigator-row][data-key="${key}"] [data-preview-link]`);
   await result.click();
   const preview = page.getByRole('complementary', { name: 'Issue preview' });

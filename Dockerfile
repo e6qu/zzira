@@ -1,8 +1,7 @@
 # Build stage: compile the server (static) and the browser worker (wasm).
-# The Go image comes from the Amazon ECR Public copy of Docker's official
-# images, pinned to the same index digest Docker Hub serves: Docker Hub limits
-# anonymous pulls per address, and the shared CI runners exhaust it.
-FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS build
+# The Google mirror serves the same index digest as Docker Hub. Shared runners
+# can exhaust Docker Hub's anonymous pull limit.
+FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS build
 ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=dev

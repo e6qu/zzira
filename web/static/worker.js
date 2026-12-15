@@ -37,7 +37,7 @@ async function requiredModule(path, label) {
   throw new Error(`${label} unavailable: ${lastError?.message ?? lastError}`);
 }
 
-importScripts('/static/sqlite/sqlite3.js?v=3', '/static/replica-storage.js?v=1', '/static/wasm/wasm_exec.js?go=1.27.4&v=59');
+importScripts('/static/sqlite/sqlite3.js?v=3', '/static/replica-storage.js?v=1', '/static/wasm/wasm_exec.js?go=1.27.5&v=60');
 
 async function loadSQLite() {
   const module = await requiredModule('/static/sqlite/sqlite3.wasm', 'sqlite3 wasm');
@@ -54,7 +54,7 @@ async function loadSQLite() {
 
 async function startReplica(replica) {
   const [goModule, sqlite3] = await Promise.all([
-    requiredModule('/static/zzira-worker.wasm?v=59', 'go worker wasm'),
+    requiredModule('/static/zzira-worker.wasm?v=60', 'go worker wasm'),
     loadSQLite(),
   ]);
   const go = new Go();
