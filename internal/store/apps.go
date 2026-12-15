@@ -565,24 +565,15 @@ func (s *Store) UpgradeApp(ctx context.Context, workspaceID, appKey string, desc
 }
 
 func (s *Store) AppNavigationModules(ctx context.Context, workspaceID string) ([]models.AppModule, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT m.id,m.installation_id,i.app_key,i.name,m.module_key,m.module_type,m.location,m.title,m.body,m.remote_url,m.position,m.dynamic,m.conditions FROM app_modules m JOIN app_installations i ON i.id=m.installation_id WHERE i.workspace_id=$1 AND i.status='active' AND m.location IN ('jira.navigation','confluence.navigation') ORDER BY m.position,m.id::bigint`, workspaceID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	values := []models.AppModule{}
-	for rows.Next() {
-		var value models.AppModule
-		if err := rows.Scan(&value.ID, &value.InstallationID, &value.AppKey, &value.AppName, &value.Key, &value.Type, &value.Location, &value.Title, &value.Body, &value.RemoteURL, &value.Position, &value.Dynamic, &value.Conditions); err != nil {
-			return nil, err
-		}
-		values = append(values, value)
-	}
-	return values, rows.Err()
+	return s.AppModulesByLocations(ctx, workspaceID, "jira.navigation", "confluence.navigation")
 }
 
 func (s *Store) AppModulesByLocation(ctx context.Context, workspaceID, location string) ([]models.AppModule, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT m.id,m.installation_id,i.app_key,i.name,m.module_key,m.module_type,m.location,m.title,m.body,m.remote_url,m.position,m.dynamic,m.conditions FROM app_modules m JOIN app_installations i ON i.id=m.installation_id WHERE i.workspace_id=$1 AND i.status='active' AND m.location=$2 ORDER BY m.position,m.id::bigint`, workspaceID, location)
+	return s.AppModulesByLocations(ctx, workspaceID, location)
+}
+
+func (s *Store) AppModulesByLocations(ctx context.Context, workspaceID string, locations ...string) ([]models.AppModule, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT m.id,m.installation_id,i.app_key,i.name,m.module_key,m.module_type,m.location,m.title,m.body,m.remote_url,m.position,m.dynamic,m.conditions FROM app_modules m JOIN app_installations i ON i.id=m.installation_id WHERE i.workspace_id=$1 AND i.status='active' AND m.location=ANY($2) ORDER BY m.position,m.id::bigint`, workspaceID, locations)
 	if err != nil {
 		return nil, err
 	}

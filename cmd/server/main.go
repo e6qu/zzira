@@ -700,6 +700,7 @@ func main() {
 	mux.HandleFunc("GET /issues/{key}/bulk/fields", func(w http.ResponseWriter, r *http.Request) {
 		webHandler.BulkIssueFields(w, r, r.PathValue("key"))
 	})
+	mux.HandleFunc("POST /issues/{key}/bulk/options/{kind}", webHandler.BulkIssueOptions)
 	mux.HandleFunc("GET /issues/{key}/bulk/{task}", func(w http.ResponseWriter, r *http.Request) {
 		webHandler.BulkIssueTask(w, r, r.PathValue("key"), r.PathValue("task"))
 	})
@@ -834,6 +835,7 @@ func main() {
 	mux.HandleFunc("GET /bootstrap", api.BootstrapHandler)
 	mux.Handle("GET /sse", sse)
 	mux.HandleFunc("GET /rest/zzira/1/notifications", api.NotificationsHandler)
+	mux.HandleFunc("GET /rest/zzira/1/notifications/badge", api.NotificationBadgeHandler)
 	mux.HandleFunc("PUT /rest/zzira/1/notifications/{id}", func(w http.ResponseWriter, r *http.Request) {
 		api.NotificationHandler(w, r, r.PathValue("id"))
 	})
@@ -955,7 +957,7 @@ func main() {
 	mux.HandleFunc("GET /wiki/rest/atlassian-connect/1/app/module/dynamic", appAPI.DynamicModules)
 	mux.HandleFunc("POST /wiki/rest/atlassian-connect/1/app/module/dynamic", appAPI.DynamicModules)
 	mux.HandleFunc("DELETE /wiki/rest/atlassian-connect/1/app/module/dynamic", appAPI.DynamicModules)
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.Dir(static))))
+	mux.Handle("GET /static/", http.StripPrefix("/static/", staticAssets(http.Dir(static))))
 	// Jira names priority icons by /images/icons/priorities/<name>.png or
 	// .svg; both extensions resolve to the same icon, served as SVG.
 	mux.HandleFunc("GET /images/icons/priorities/{file}", func(w http.ResponseWriter, r *http.Request) {

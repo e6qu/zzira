@@ -11,6 +11,8 @@ e2e/playwright-report/
 web/static/wasm/wasm_exec.js
 data/
 web/static/zzira-worker.wasm
+web/static/**/*.gz
+web/static/**/*.gz.tmp
 /client/
 /client
 /server

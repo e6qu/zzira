@@ -12,14 +12,15 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w -X github.com/e6qu/zzira/internal/build.Version=$VERSION" -o /out/zzira-server ./cmd/server
 RUN CGO_ENABLED=0 GOOS=js GOARCH=wasm go build -trimpath -ldflags "-s -w -X github.com/e6qu/zzira/internal/build.Version=$VERSION" -o /out/zzira-worker.wasm ./cmd/client
-RUN cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" /out/wasm_exec.js
+RUN mkdir -p web/static/wasm \
+ && cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" web/static/wasm/wasm_exec.js \
+ && cp /out/zzira-worker.wasm web/static/zzira-worker.wasm \
+ && make compressed-assets
 
 # Runtime: scratch — the static binary is the entire dependency surface.
 FROM scratch
 COPY --from=build /out/zzira-server /zzira-server
-COPY web/static /static
-COPY --from=build /out/zzira-worker.wasm /static/zzira-worker.wasm
-COPY --from=build /out/wasm_exec.js /static/wasm/wasm_exec.js
+COPY --from=build /src/web/static /static
 # The demo scenario the -mode=demo flag defaults to. Without it in the image,
 # the documented `docker compose exec zzira /zzira-server -mode=demo` answers
 # "open demo/company.json: no such file or directory" -- the mode cannot build

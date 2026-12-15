@@ -32,6 +32,7 @@ test('V6: dashboard renders status counts and recent activity', async ({ page })
   await login(page);
   await page.goto('/dashboard');
   const cards = await page.locator('.dash-card').count();
-  expect(cards).toBeGreaterThanOrEqual(3); // To Do / In Progress / Done / My open
+  expect(cards).toBeGreaterThanOrEqual(1);
+  await expect(page.getByRole('heading', { name: 'Assigned to me' })).toBeVisible();
   await expect(page.locator('h2', { hasText: 'Recent activity' })).toBeVisible();
 });

@@ -5,7 +5,7 @@ DATABASE_NAME ?= zzira
 VERSION ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 LDFLAGS = -s -w -X github.com/e6qu/zzira/internal/build.Version=$(VERSION)
 
-.PHONY: all assets server client-wasm test build migrate dev down reset seed demo conformance loadtest-build loadtest e2e clean
+.PHONY: all assets compressed-assets server client-wasm test build migrate dev down reset seed demo conformance loadtest-build loadtest e2e clean
 
 all: build test
 
@@ -13,6 +13,14 @@ assets: client-wasm
 	mkdir -p web/static/wasm
 	cp "$$(go env GOROOT)/lib/wasm/wasm_exec.js" web/static/wasm/wasm_exec.js
 	cp bin/zzira-worker.wasm web/static/zzira-worker.wasm
+	$(MAKE) compressed-assets
+
+compressed-assets:
+	@set -e; for asset in app.js css/workspace.css sqlite/sqlite3.wasm zzira-worker.wasm; do \
+		path="web/static/$$asset"; \
+		gzip -n -c "$$path" > "$$path.gz.tmp"; \
+		mv "$$path.gz.tmp" "$$path.gz"; \
+	done
 
 server:
 	go build -ldflags '$(LDFLAGS)' -o bin/zzira-server ./cmd/server

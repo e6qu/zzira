@@ -40,8 +40,8 @@ make build
 make dev
 ```
 
-`make build` compiles the server and browser worker and copies the WASM runtime
-assets. `make dev` migrates, seeds the minimal site and starts the server on
+`make build` compiles the server and browser worker, copies the WASM runtime
+assets and precompresses the larger browser assets. `make dev` migrates, seeds the minimal site and starts the server on
 <http://localhost:8080>. Rebuild after changing embedded templates or shared Go
 renderer code; restart the server to use the new templates.
 

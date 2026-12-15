@@ -20,7 +20,6 @@ const projectPreferenceCookie = "zzira_project"
 
 type projectNavigationItem struct {
 	Project        *models.Project
-	Board          *models.Board
 	OverviewURL    string
 	WorkURL        string
 	CreateURL      string
@@ -51,81 +50,80 @@ type workspaceNavigation struct {
 // workspaceNavigation builds the project-aware application shell. preferred
 // may be either a project ID or key; a valid remembered key is used on pages
 // that do not otherwise carry project context.
-func (h *Handler) workspaceNavigation(r *http.Request, workspaceID, preferred string) (*workspaceNavigation, error) {
-	currentUser := h.currentUser(r)
-	projects := []*models.Project{}
-	var err error
+func (h *Handler) workspaceNavigation(r *http.Request, workspaceID, preferred string, currentUser *models.User) (*workspaceNavigation, error) {
+	ctx := r.Context()
+	navigation := &workspaceNavigation{}
+	visibleProjects := map[string]bool{}
 	if currentUser != nil {
-		projects, err = h.Store.ProjectsWithPermissions(r.Context(), workspaceID, currentUser.ID, []string{"BROWSE_PROJECTS"})
-	}
-	if err != nil {
-		return nil, fmt.Errorf("list projects for navigation: %w", err)
-	}
-	boards, err := h.Store.BoardsByWorkspace(r.Context(), workspaceID)
-	if err != nil {
-		return nil, fmt.Errorf("list boards for navigation: %w", err)
-	}
-	appModules, err := h.Store.AppNavigationModules(r.Context(), workspaceID)
-	if err != nil {
-		return nil, fmt.Errorf("list app modules for navigation: %w", err)
-	}
-	projectAppModules, err := h.Store.AppModulesByLocation(r.Context(), workspaceID, "jira.project.page")
-	if err != nil {
-		return nil, fmt.Errorf("list project app modules for navigation: %w", err)
-	}
-	for index := range projectAppModules {
-		projectAppModules[index].IconURL = appModuleIconPath(projectAppModules[index])
-	}
-	projectAdminAppModules, err := h.Store.AppModulesByLocation(r.Context(), workspaceID, "jira.project.settings")
-	if err != nil {
-		return nil, fmt.Errorf("list project admin app modules for navigation: %w", err)
-	}
-	adminAppModules, err := h.Store.AppModulesByLocation(r.Context(), workspaceID, "jira.admin")
-	if err != nil {
-		return nil, fmt.Errorf("list admin app modules for navigation: %w", err)
-	}
-
-	firstBoard := make(map[string]*models.Board, len(boards))
-	for _, board := range boards {
-		if firstBoard[board.ProjectID] == nil {
-			firstBoard[board.ProjectID] = board
+		projects, err := h.Store.ProjectsWithPermissions(ctx, workspaceID, currentUser.ID, []string{"BROWSE_PROJECTS"})
+		if err != nil {
+			return nil, fmt.Errorf("list projects for navigation: %w", err)
 		}
-	}
-
-	navigation := &workspaceNavigation{Projects: make([]projectNavigationItem, 0, len(projects)), AppModules: appModules, ProjectAppModules: projectAppModules, ProjectAdminAppModules: projectAdminAppModules, AdminAppModules: adminAppModules}
-	if currentUser != nil {
-		navigation.CanAdmin, err = h.Store.IsAdmin(r.Context(), workspaceID, currentUser.ID)
+		navigation.Projects = make([]projectNavigationItem, 0, len(projects))
+		for _, project := range projects {
+			visibleProjects[project.ID] = true
+			navigation.Projects = append(navigation.Projects, projectNavigationItem{
+				Project:        project,
+				OverviewURL:    "/projects/" + url.PathEscape(project.Key),
+				WorkURL:        "/issues/" + url.PathEscape(project.Key),
+				CreateURL:      "/issues/new?project=" + url.QueryEscape(project.Key),
+				BacklogEnabled: true,
+				ReportsEnabled: true,
+				RoadmapEnabled: project.ProjectTypeKey == "software",
+			})
+		}
+		navigation.CanAdmin, err = h.Store.IsAdmin(ctx, workspaceID, currentUser.ID)
 		if err != nil {
 			return nil, err
 		}
-		navigation.CanServiceAgent, err = h.Store.IsAnyServiceDeskStaff(r.Context(), workspaceID, currentUser.ID)
+		navigation.CanServiceAgent, err = h.Store.IsAnyServiceDeskStaff(ctx, workspaceID, currentUser.ID)
 		if err != nil {
 			return nil, err
 		}
-	}
-	for _, project := range projects {
-		item := projectNavigationItem{
-			Project:        project,
-			Board:          firstBoard[project.ID],
-			OverviewURL:    "/projects/" + url.PathEscape(project.Key),
-			WorkURL:        "/issues/" + url.PathEscape(project.Key),
-			CreateURL:      "/issues/new?project=" + url.QueryEscape(project.Key),
-			BacklogEnabled: true,
-			ReportsEnabled: true,
-			RoadmapEnabled: project.ProjectTypeKey == "software",
+		products, err := h.Store.AccessibleProducts(ctx, workspaceID, currentUser.ID)
+		if err != nil {
+			return nil, fmt.Errorf("list products for the app switcher: %w", err)
 		}
-		if project.ProjectTypeKey == "software" {
-			features, featureErr := h.Store.ProjectFeatures(r.Context(), workspaceID, project.ID)
-			// A project can be archived, trashed or deleted between the list
-			// above and this read. It is then no longer part of anyone's
-			// navigation, and a reader who happened to load a page during
-			// that moment should get the page rather than an error about a
-			// project that is gone.
-			if errors.Is(featureErr, pgx.ErrNoRows) {
-				continue
+		currentProduct := productForPath(r.URL.Path)
+		for _, product := range products {
+			home, known := productHomes[product.Key]
+			if known {
+				navigation.Products = append(navigation.Products, productSwitcherItem{Name: product.Name, URL: home, Current: product.Key == currentProduct})
 			}
-			if featureErr != nil {
-				return nil, fmt.Errorf("load features for project %s: %w", project.Key, featureErr)
+		}
+		recent, err := h.Store.RecentProjects(ctx, workspaceID, currentUser.ID)
+		if err != nil {
+			return nil, fmt.Errorf("list recent projects for the app switcher: %w", err)
+		}
+		for _, project := range recent {
+			if visibleProjects[project.ID] {
+				navigation.RecentProjects = append(navigation.RecentProjects, project)
+				if len(navigation.RecentProjects) == 5 {
+					break
+				}
+			}
+		}
+	}
+
+	selection := strings.TrimSpace(preferred)
+	if selection == "" {
+		if cookie, err := r.Cookie(projectPreferenceCookie); err == nil {
+			selection = cookie.Value
+		}
+	}
+	navigation.Current = selectCurrentProject(navigation.Projects, selection)
+	var currentProject *models.Project
+	if navigation.Current != nil {
+		item := navigation.Current
+		currentProject = item.Project
+		if item.RoadmapEnabled {
+			features, err := h.Store.ProjectFeatures(ctx, workspaceID, currentProject.ID)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return nil, fmt.Errorf("load features for project %s: %w", currentProject.Key, err)
+			}
+			if errors.Is(err, pgx.ErrNoRows) {
+				// The project went away after the project list was read.
+				navigation.Current, currentProject = nil, nil
 			}
 			for _, feature := range features {
 				switch feature.Key {
@@ -138,63 +136,57 @@ func (h *Handler) workspaceNavigation(r *http.Request, workspaceID, preferred st
 				}
 			}
 		}
-		if item.Board != nil {
-			item.BoardURL = "/board/" + url.PathEscape(item.Board.ID)
-			item.BacklogURL = item.BoardURL + "/backlog"
+		if currentProject != nil {
+			boardID, err := h.Store.PrimaryBoardID(ctx, workspaceID, currentProject.ID)
+			if err != nil {
+				return nil, fmt.Errorf("load board for project %s: %w", currentProject.Key, err)
+			}
+			if boardID != "" {
+				item.BoardURL = "/board/" + url.PathEscape(boardID)
+				item.BacklogURL = item.BoardURL + "/backlog"
+			}
+			navigation.CanManageCurrentProject, err = h.Store.CanAdministerProject(ctx, workspaceID, currentUser.ID, currentProject.ID)
+			if err != nil && !errors.Is(err, store.ErrPermissionSchemeNotFound) {
+				return nil, fmt.Errorf("resolve project administration: %w", err)
+			}
 		}
-		navigation.Projects = append(navigation.Projects, item)
 	}
 
-	selection := strings.TrimSpace(preferred)
-	if selection == "" {
-		if cookie, cookieErr := r.Cookie(projectPreferenceCookie); cookieErr == nil {
-			selection = cookie.Value
+	locations := []string{"jira.navigation", "confluence.navigation"}
+	if currentProject != nil {
+		locations = append(locations, "jira.project.page")
+	}
+	if navigation.CanAdmin {
+		locations = append(locations, "jira.admin")
+		if currentProject != nil {
+			locations = append(locations, "jira.project.settings")
 		}
 	}
-	navigation.Current = selectCurrentProject(navigation.Projects, selection)
-	if currentUser != nil {
-		products, productErr := h.Store.AccessibleProducts(r.Context(), workspaceID, currentUser.ID)
-		if productErr != nil {
-			return nil, fmt.Errorf("list products for the app switcher: %w", productErr)
-		}
-		current := productForPath(r.URL.Path)
-		for _, product := range products {
-			url, known := productHomes[product.Key]
-			if !known {
-				continue
+	modules, err := h.Store.AppModulesByLocations(ctx, workspaceID, locations...)
+	if err != nil {
+		return nil, fmt.Errorf("list app modules for navigation: %w", err)
+	}
+	siteFacts := h.appConditionFactsWithAdmin(ctx, workspaceID, currentUser, navigation.CanAdmin, nil, nil)
+	projectFacts := h.appConditionFactsWithAdmin(ctx, workspaceID, currentUser, navigation.CanAdmin, currentProject, nil)
+	for _, module := range modules {
+		switch module.Location {
+		case "jira.project.page":
+			if appModuleShown(module, projectFacts) {
+				module.IconURL = appModuleIconPath(module)
+				navigation.ProjectAppModules = append(navigation.ProjectAppModules, module)
 			}
-			navigation.Products = append(navigation.Products, productSwitcherItem{Name: product.Name, URL: url, Current: product.Key == current})
-		}
-		recent, recentErr := h.Store.RecentProjects(r.Context(), workspaceID, currentUser.ID)
-		if recentErr != nil {
-			return nil, fmt.Errorf("list recent projects for the app switcher: %w", recentErr)
-		}
-		if len(recent) > 5 {
-			recent = recent[:5]
-		}
-		navigation.RecentProjects = recent
-	}
-	// App modules show only to people their Connect conditions admit: site
-	// items by who they are, project items in the current project.
-	siteFacts := h.appConditionFactsFor(r.Context(), workspaceID, currentUser, nil, nil)
-	navigation.AppModules = appModulesShown(navigation.AppModules, siteFacts)
-	navigation.AdminAppModules = appModulesShown(navigation.AdminAppModules, siteFacts)
-	var currentProject *models.Project
-	if navigation.Current != nil {
-		currentProject = navigation.Current.Project
-	}
-	projectFacts := h.appConditionFactsFor(r.Context(), workspaceID, currentUser, currentProject, nil)
-	navigation.ProjectAppModules = appModulesShown(navigation.ProjectAppModules, projectFacts)
-	navigation.ProjectAdminAppModules = appModulesShown(navigation.ProjectAdminAppModules, projectFacts)
-	if currentUser != nil && navigation.Current != nil {
-		navigation.CanManageCurrentProject, err = h.Store.CanAdministerProject(r.Context(), workspaceID, currentUser.ID, navigation.Current.Project.ID)
-		// A project that went away while this page was being built is not
-		// one anybody administers, which is an answer rather than a failure.
-		if errors.Is(err, store.ErrPermissionSchemeNotFound) {
-			navigation.CanManageCurrentProject, err = false, nil
-		}
-		if err != nil {
-			return nil, fmt.Errorf("resolve project administration: %w", err)
+		case "jira.project.settings":
+			if appModuleShown(module, projectFacts) {
+				navigation.ProjectAdminAppModules = append(navigation.ProjectAdminAppModules, module)
+			}
+		case "jira.admin":
+			if appModuleShown(module, siteFacts) {
+				navigation.AdminAppModules = append(navigation.AdminAppModules, module)
+			}
+		default:
+			if appModuleShown(module, siteFacts) {
+				navigation.AppModules = append(navigation.AppModules, module)
+			}
 		}
 	}
 	return navigation, nil
@@ -229,7 +221,7 @@ func (h *Handler) writeWorkspacePage(w http.ResponseWriter, r *http.Request, nam
 }
 
 func (h *Handler) writeWorkspacePageStatus(w http.ResponseWriter, r *http.Request, name string, user *models.User, workspaceID string, data any, active, preferredProject string, status int) {
-	navigation, err := h.workspaceNavigation(r, workspaceID, preferredProject)
+	navigation, err := h.workspaceNavigation(r, workspaceID, preferredProject, user)
 	if err != nil {
 		// Each of this function's failures says which stage it was, because
 		// "internal error" on every one of them leaves a reader -- and a

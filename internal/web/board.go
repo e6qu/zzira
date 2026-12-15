@@ -170,12 +170,16 @@ func boardFilterError(message string) error {
 	return fmt.Errorf("%w: %s", store.ErrBoardValidation, message)
 }
 
-func (h *Handler) buildBoardView(r *http.Request, user *models.User, wsID string, board *models.Board, admin bool) (boardViewData, error) {
+func (h *Handler) buildBoardView(r *http.Request, user *models.User, wsID string, board *models.Board, admin, fragment bool) (boardViewData, error) {
 	selected := selectedBoardFilters(r.URL.Query())
 	assignee := strings.TrimSpace(r.URL.Query().Get("assignee"))
-	members, err := h.Store.MembersByWorkspace(r.Context(), wsID)
-	if err != nil {
-		return boardViewData{}, err
+	var members []*models.User
+	if !fragment || board.SwimlaneStrategy == "assignee" || (assignee != "" && assignee != "unassigned") {
+		var err error
+		members, err = h.Store.MembersByWorkspace(r.Context(), wsID)
+		if err != nil {
+			return boardViewData{}, err
+		}
 	}
 	if assignee != "" && assignee != "unassigned" {
 		valid := false
@@ -205,14 +209,23 @@ func (h *Handler) buildBoardView(r *http.Request, user *models.User, wsID string
 		ClearFiltersURL: boardPageURL(board.ID, nil, ""), HasFilters: len(selected) > 0 || assignee != "",
 		HasSwimlanes: board.SwimlaneStrategy != "none", Admin: admin,
 	}
+	statuses, err := h.Store.StatusesForProject(r.Context(), wsID, board.ProjectID, true)
+	if err != nil {
+		return boardViewData{}, err
+	}
+	statusByID := make(map[string]models.Status, len(statuses)*2)
+	for _, status := range statuses {
+		statusByID[status.ID] = status
+		statusByID[strconv.FormatInt(status.JiraID, 10)] = status
+	}
 	// A column counts the work in every status it gathers, and takes its
 	// category from the first of them, which is what colours the header.
 	for _, boardColumn := range board.Columns {
 		header := boardColumnHeader{Name: boardColumn.Name, Limit: boardColumn.Limit}
 		for index, statusID := range boardColumn.StatusIDs {
-			status, err := h.Store.StatusByIDForProject(r.Context(), statusID, board.ProjectID)
-			if err != nil {
-				return boardViewData{}, err
+			status, ok := statusByID[statusID]
+			if !ok {
+				return boardViewData{}, fmt.Errorf("board %s references unavailable status %s", board.ID, statusID)
 			}
 			if index == 0 {
 				header.StatusID = statusID
@@ -450,7 +463,7 @@ func (h *Handler) BoardPage(w http.ResponseWriter, r *http.Request, id string) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	data, err := h.buildBoardView(r, user, wsID, board, admin)
+	data, err := h.buildBoardView(r, user, wsID, board, admin, false)
 	if errors.Is(err, store.ErrBoardValidation) {
 		http.Error(w, err.Error(), commandErrorStatus(err))
 		return
@@ -474,7 +487,7 @@ func (h *Handler) BoardFragment(w http.ResponseWriter, r *http.Request, id strin
 		http.NotFound(w, r)
 		return
 	}
-	data, err := h.buildBoardView(r, user, wsID, board, false)
+	data, err := h.buildBoardView(r, user, wsID, board, false, true)
 	if errors.Is(err, store.ErrBoardValidation) {
 		http.Error(w, err.Error(), commandErrorStatus(err))
 		return

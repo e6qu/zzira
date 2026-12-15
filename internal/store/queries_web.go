@@ -114,6 +114,32 @@ func (s *Store) IssueCountByProject(ctx context.Context, workspaceID, projectID,
 	return count, err
 }
 
+// DirectoryIssueCounts keeps the directory's counts complete while resolving
+// issue visibility once for the set of displayed projects.
+func (s *Store) DirectoryIssueCounts(ctx context.Context, workspaceID, userID string, projectIDs []string) (map[string]int, error) {
+	counts := make(map[string]int, len(projectIDs))
+	if len(projectIDs) == 0 {
+		return counts, nil
+	}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT i.project_id, count(*) FROM issues i
+		WHERE i.workspace_id=$1 AND i.project_id=ANY($3) AND `+VisibleIssuePredicate("i", "$2")+`
+		GROUP BY i.project_id`, workspaceID, userID, projectIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var count int
+		if err := rows.Scan(&id, &count); err != nil {
+			return nil, err
+		}
+		counts[id] = count
+	}
+	return counts, rows.Err()
+}
+
 // IssuesAssignedToUser and IssuesReportedByUser power workspace-scoped profile
 // pages while preserving the viewer's issue-security boundary.
 func (s *Store) IssuesAssignedToUser(ctx context.Context, workspaceID, targetUserID, viewerUserID string) ([]*models.Issue, error) {
@@ -259,9 +285,16 @@ type DashboardStats struct {
 	StatusCounts []struct {
 		Status models.Status
 		Count  int
+		Share  int
 	}
 	MyOpenIssues int
+	Assigned     []DashboardIssue
 	Recent       []RecentActivity
+}
+
+type DashboardIssue struct {
+	Key, Summary string
+	Status       models.Status
 }
 
 type RecentActivity struct {
@@ -270,43 +303,69 @@ type RecentActivity struct {
 	Op        string
 	IssueKey  string
 	Created   string
+	When      string
 }
 
 func (s *Store) DashboardData(ctx context.Context, workspaceID, userID string) (*DashboardStats, error) {
 	stats := &DashboardStats{}
 	rows, err := s.Pool.Query(ctx, `
-		SELECT st.id, st.name, st.category, COUNT(*)
+		SELECT st.id, st.name, st.category, count(*),
+		       count(*) FILTER (WHERE i.assignee_id=$2 AND st.category <> 'done')
 		FROM issues i JOIN statuses st ON st.id = i.status_id
 		WHERE i.workspace_id=$1 AND `+VisibleIssuePredicate("i", "$2")+`
-		GROUP BY st.id, st.name, st.category ORDER BY st.id`, workspaceID, userID)
+		GROUP BY st.id, st.name, st.category
+		ORDER BY CASE st.category WHEN 'new' THEN 1 WHEN 'indeterminate' THEN 2 ELSE 3 END, lower(st.name), st.id`, workspaceID, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	var total int
 	for rows.Next() {
 		var sc struct {
 			Status models.Status
 			Count  int
+			Share  int
 		}
-		if err := rows.Scan(&sc.Status.ID, &sc.Status.Name, &sc.Status.Category, &sc.Count); err != nil {
+		var assigned int
+		if err := rows.Scan(&sc.Status.ID, &sc.Status.Name, &sc.Status.Category, &sc.Count, &assigned); err != nil {
 			return nil, err
 		}
 		stats.StatusCounts = append(stats.StatusCounts, sc)
+		stats.MyOpenIssues += assigned
+		total += sc.Count
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 
-	if err := s.Pool.QueryRow(ctx, `
-		SELECT COUNT(*) FROM issues
-		WHERE workspace_id=$1 AND assignee_id=$2 AND status_id <> 'st_done'
-		  AND `+VisibleIssuePredicate("issues", "$2"),
-		workspaceID, userID).Scan(&stats.MyOpenIssues); err != nil {
-		return nil, err
+	for i := range stats.StatusCounts {
+		stats.StatusCounts[i].Share = int(100 * float64(stats.StatusCounts[i].Count) / float64(total))
+	}
+	if stats.MyOpenIssues > 0 {
+		assigned, err := s.Pool.Query(ctx, `
+			SELECT i.key,i.summary,st.id,st.name,st.category
+			FROM issues i JOIN statuses st ON st.id=i.status_id
+			WHERE i.workspace_id=$1 AND i.assignee_id=$2 AND st.category <> 'done'
+			  AND `+VisibleIssuePredicate("i", "$2")+`
+			ORDER BY i.updated_seq DESC,i.id LIMIT 8`, workspaceID, userID)
+		if err != nil {
+			return nil, err
+		}
+		defer assigned.Close()
+		for assigned.Next() {
+			var issue DashboardIssue
+			if err := assigned.Scan(&issue.Key, &issue.Summary, &issue.Status.ID, &issue.Status.Name, &issue.Status.Category); err != nil {
+				return nil, err
+			}
+			stats.Assigned = append(stats.Assigned, issue)
+		}
+		if err := assigned.Err(); err != nil {
+			return nil, err
+		}
 	}
 
 	arows, err := s.Pool.Query(ctx, `
-		SELECT a.entity_id, a.op, COALESCE(u.display_name,''), i.key, i.summary,
+		SELECT a.op, COALESCE(u.display_name,''), i.key, i.summary,
 		       to_char(a.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
 		FROM actions a
 		JOIN issues i ON i.id = a.entity_id AND i.workspace_id = a.workspace_id
@@ -320,8 +379,7 @@ func (s *Store) DashboardData(ctx context.Context, workspaceID, userID string) (
 	defer arows.Close()
 	for arows.Next() {
 		var ra RecentActivity
-		var entityID string
-		if err := arows.Scan(&entityID, &ra.Op, &ra.ActorName, &ra.IssueKey, &ra.Summary, &ra.Created); err != nil {
+		if err := arows.Scan(&ra.Op, &ra.ActorName, &ra.IssueKey, &ra.Summary, &ra.Created); err != nil {
 			return nil, err
 		}
 		stats.Recent = append(stats.Recent, ra)

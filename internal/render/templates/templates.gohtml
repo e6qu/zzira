@@ -22,12 +22,9 @@
   }());
 </script>
 <link rel="stylesheet" href="/static/css/tokens.css?v=4">
-<link rel="stylesheet" href="/static/css/workspace.css?v=71">
-<link rel="preload" href="/static/zzira-worker.wasm?v=58" as="fetch" crossorigin>
-<link rel="preload" href="/static/sqlite/sqlite3.wasm" as="fetch" crossorigin>
+<link rel="stylesheet" href="/static/css/workspace.css?v=72">
 <script src="/static/htmx/htmx.min.js?v=2.0.11" defer></script>
-<script src="/static/wasm/wasm_exec.js?go=1.27.4&amp;v=58" defer></script>
-<script src="/static/app.js?v=96" defer></script>
+<script src="/static/app.js?v=97" defer></script>
 {{end}}
 
 {{define "avatar"}}
@@ -51,11 +48,12 @@
     </div>
   </details>{{end}}{{end}}
   <a class="logo" href="/" aria-label="{{if not (site $).LogoURL}}Z {{end}}{{(site $).Title}} home">{{with (site $).LogoURL}}<img class="logo-image" src="{{.}}" alt="" width="30" height="30">{{else}}<span class="logo-mark" aria-hidden="true">Z</span>{{end}} {{if (site $).ShowTitle}}<span{{with (site $).NavigationHighlight}} style="color:{{.}}"{{end}}>{{(site $).Title}}</span>{{end}}</a>
+  {{ $project := false }}{{with .Navigation}}{{with .Current}}{{ $project = true }}{{end}}{{end}}
   <form class="global-search" method="get" action="{{with .Navigation}}{{with .Current}}{{.WorkURL}}{{else}}/projects{{end}}{{else}}/projects{{end}}" role="search">
-    <label class="sr-only" for="global-jql-query">Search issues with JQL</label>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
-    <input id="global-jql-query" name="jql" placeholder="Search work" autocomplete="off">
+    <label class="sr-only" for="global-work-query">{{if $project}}Search work in {{.Navigation.Current.Project.Key}}{{else}}Search projects{{end}}</label>
+    <input id="global-work-query" type="search" name="{{if $project}}text{{else}}q{{end}}" placeholder="{{if $project}}Search {{.Navigation.Current.Project.Key}}{{else}}Search projects{{end}}" autocomplete="off">
     <kbd aria-hidden="true">/</kbd>
+    <button class="global-search-submit" type="submit" aria-label="Search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg></button>
   </form>
   <a class="header-notifications" href="/notifications" aria-label="Notifications">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 8h18c0-1-3-1-3-8M9.5 20h5"/></svg>
@@ -90,9 +88,11 @@
       <svg class="project-switcher-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 4 4 4-4"/></svg>
     </summary>
     <div class="project-switcher-panel">
-      <strong>Switch project</strong>
+      <label class="sr-only" for="project-switcher-query">Filter projects</label>
+      <input id="project-switcher-query" type="search" autocomplete="off" placeholder="Find by name or key" data-project-filter hidden>
+      <p class="project-switcher-empty" data-project-empty role="status" hidden>No matching projects.</p>
       <nav aria-label="Projects">
-        {{range .}}<a href="{{.OverviewURL}}" {{if $current}}{{if eq .Project.ID $current.Project.ID}}aria-current="true"{{end}}{{end}}><span class="workspace-avatar" aria-hidden="true">{{initials .Project.Name}}</span><span><strong>{{.Project.Name}}</strong><small>{{.Project.Key}}</small></span>{{if $current}}{{if eq .Project.ID $current.Project.ID}}<span class="sr-only">Current project</span>{{end}}{{end}}</a>{{end}}
+        {{range .}}<a data-project-choice="{{.Project.Name}} {{.Project.Key}}" href="{{.OverviewURL}}" {{if $current}}{{if eq .Project.ID $current.Project.ID}}aria-current="true"{{end}}{{end}}><span class="workspace-avatar" aria-hidden="true">{{initials .Project.Name}}</span><span><strong>{{.Project.Name}}</strong><small>{{.Project.Key}}</small></span>{{if $current}}{{if eq .Project.ID $current.Project.ID}}<span class="sr-only">Current project</span>{{end}}{{end}}</a>{{end}}
       </nav>
       <a class="project-directory-link" href="/projects">View all projects</a>
     </div>
@@ -103,28 +103,29 @@
   <a class="workspace-identity" href="/projects"><span class="workspace-avatar" aria-hidden="true">ZZ</span><span class="workspace-copy"><strong>{{(site $).Title}}</strong><small>Browse projects</small></span></a>
   {{end}}
   <nav aria-label="Primary">
-    <a class="nav-service" href="/service" {{if eq .Active "service"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H8l-4 4zM8 9h8M8 12h5"/></svg><span>Service</span></a>
-    {{with .Navigation}}{{if .CanServiceAgent}}<a class="nav-service-agent" href="/service/agent" {{if eq $.Active "service-agent"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v4H4zM4 12h16v7H4zM8 15h8"/></svg><span>Queues</span></a>{{end}}{{end}}
-    <a class="nav-wiki" href="/wiki" {{if eq .Active "wiki"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7l1 2 1-2h7v16h-7l-1-2-1 2H4zM12 6v12"/></svg><span>Wiki</span></a>
-    <a class="nav-dashboards" href="/dashboards" {{if eq .Active "dashboards"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM14 4h6v7h-6zM4 14h7v6H4zM14 14h6v6h-6z"/></svg><span>Dashboards</span></a>
     <a class="nav-dashboard" href="/dashboard" {{if eq .Active "dashboard"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h6v7H4zM14 4h6v16h-6zM4 4h6v5H4z"/></svg><span>Your work</span></a>
-    <a class="nav-filters" href="/filters" {{if eq .Active "filters"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v6l-4 2v-8z"/><path d="M7 8h10"/></svg><span>Saved filters</span></a>
-    <a class="nav-projects" href="/projects" {{if eq .Active "projects"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5h7l2 2h8v10h-17z"/></svg><span>Projects</span></a>
-    <a class="nav-people" href="/people" {{if eq .Active "people"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3.5 19c.5-4 2.2-6 5.5-6s5 2 5.5 6M15 6.5a3 3 0 0 1 0 5.8M16 14c2.7.4 4.1 2 4.5 5"/></svg><span>People</span></a>
-    <a class="nav-plans" href="/plans" {{if eq .Active "plans"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h10M4 12h16M4 19h7"/><circle cx="17" cy="5" r="2"/><circle cx="14" cy="19" r="2"/></svg><span>Plans</span></a>
-    <a class="nav-notifications" href="/notifications" {{if eq .Active "notifications"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 8h18c0-1-3-1-3-8M9.5 20h5"/></svg><span>Notifications</span><span class="nav-notification-count" data-notification-count hidden></span></a>
-    {{with .Navigation}}{{with .AppModules}}<div class="nav-label">Apps</div>{{range .}}<a class="nav-app-module" href="/apps/modules/{{.ID}}" {{if eq $.Active (printf "app-module:%s" .ID)}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><path d="M16.5 13v7M13 16.5h7"/></svg><span>{{.Title}}</span></a>{{end}}{{end}}{{end}}
     {{with .Navigation}}{{with .Current}}
     <div class="nav-label">Current project</div>
     <a class="nav-project-overview" href="{{.OverviewURL}}" {{if eq $.Active "project-overview"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM8 8h8M8 12h8M8 16h5"/></svg><span>Project overview</span></a>
     {{if .RoadmapEnabled}}<a class="nav-timeline" href="/projects/{{.Project.Key}}/timeline" {{if eq $.Active "timeline"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9M8 12h11M6 18h8"/><path d="M4 3v18"/></svg><span>Timeline</span></a>{{end}}
-    {{if .Board}}{{if .BacklogEnabled}}<a class="nav-backlog" href="{{.BacklogURL}}" {{if eq $.Active "backlog"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v4H5zM5 12h14v7H5z"/><path d="M8 15h5M8 17h8"/></svg><span>Backlog</span></a>{{end}}
+    {{if .BoardURL}}{{if .BacklogEnabled}}<a class="nav-backlog" href="{{.BacklogURL}}" {{if eq $.Active "backlog"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v4H5zM5 12h14v7H5z"/><path d="M8 15h5M8 17h8"/></svg><span>Backlog</span></a>{{end}}
     <a class="nav-board" href="{{.BoardURL}}" {{if eq $.Active "board"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="5" height="14" rx="1"/><rect x="9.5" y="5" width="5" height="9" rx="1"/><rect x="15.5" y="5" width="5" height="11" rx="1"/></svg><span>Board</span></a>{{end}}
     <a class="nav-issues" href="{{.WorkURL}}" {{if eq $.Active "issues"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6h13M7 12h13M7 18h13"/><circle cx="4" cy="6" r=".8"/><circle cx="4" cy="12" r=".8"/><circle cx="4" cy="18" r=".8"/></svg><span>All work</span></a>
     {{with $.Navigation.ProjectAppModules}}{{range .}}<a class="nav-project-app-module" href="/projects/{{$.Navigation.Current.Project.Key}}/apps/{{.ID}}" {{if eq $.Active (printf "project-app-module:%s" .ID)}}aria-current="page"{{end}}>{{if .IconURL}}<img class="nav-app-icon" src="{{.IconURL}}" alt="" referrerpolicy="no-referrer">{{else}}<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h5M8 17h7"/></svg>{{end}}<span>{{.Title}}</span></a>{{end}}{{end}}
     {{end}}{{end}}
     {{with .Navigation}}{{with .Current}}<a class="nav-releases" href="/projects/{{.Project.Key}}/releases" {{if eq $.Active "releases"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v17M6 5h13l-3 4 3 4H6"/></svg><span>Releases</span></a>{{end}}{{end}}
     {{with .Navigation}}{{with .Current}}{{if .ReportsEnabled}}<a class="nav-reports" href="/projects/{{.Project.Key}}/reports" {{if eq $.Active "reports"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Reports</span></a>{{end}}{{end}}{{end}}
+    <div class="nav-label">Workspace</div>
+    <a class="nav-service" href="/service" {{if eq .Active "service"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H8l-4 4zM8 9h8M8 12h5"/></svg><span>Service</span></a>
+    {{with .Navigation}}{{if .CanServiceAgent}}<a class="nav-service-agent" href="/service/agent" {{if eq $.Active "service-agent"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v4H4zM4 12h16v7H4zM8 15h8"/></svg><span>Queues</span></a>{{end}}{{end}}
+    <a class="nav-wiki" href="/wiki" {{if eq .Active "wiki"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7l1 2 1-2h7v16h-7l-1-2-1 2H4zM12 6v12"/></svg><span>Wiki</span></a>
+    <a class="nav-dashboards" href="/dashboards" {{if eq .Active "dashboards"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM14 4h6v7h-6zM4 14h7v6H4zM14 14h6v6h-6z"/></svg><span>Dashboards</span></a>
+    <a class="nav-filters" href="/filters" {{if eq .Active "filters"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v6l-4 2v-8z"/><path d="M7 8h10"/></svg><span>Saved filters</span></a>
+    <a class="nav-projects" href="/projects" {{if eq .Active "projects"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5h7l2 2h8v10h-17z"/></svg><span>Projects</span></a>
+    <a class="nav-people" href="/people" {{if eq .Active "people"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3.5 19c.5-4 2.2-6 5.5-6s5 2 5.5 6M15 6.5a3 3 0 0 1 0 5.8M16 14c2.7.4 4.1 2 4.5 5"/></svg><span>People</span></a>
+    <a class="nav-plans" href="/plans" {{if eq .Active "plans"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h10M4 12h16M4 19h7"/><circle cx="17" cy="5" r="2"/><circle cx="14" cy="19" r="2"/></svg><span>Plans</span></a>
+    <a class="nav-notifications" href="/notifications" {{if eq .Active "notifications"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 8h18c0-1-3-1-3-8M9.5 20h5"/></svg><span>Notifications</span><span class="nav-notification-count" data-notification-count hidden></span></a>
+    {{with .Navigation}}{{with .AppModules}}<div class="nav-label">Apps</div>{{range .}}<a class="nav-app-module" href="/apps/modules/{{.ID}}" {{if eq $.Active (printf "app-module:%s" .ID)}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><path d="M16.5 13v7M13 16.5h7"/></svg><span>{{.Title}}</span></a>{{end}}{{end}}{{end}}
     <div class="nav-label">Settings</div>
     {{with .Navigation}}{{if .CanManageCurrentProject}}{{with .Current}}<a class="nav-project-configuration" href="/projects/{{.Project.Key}}/settings/configuration" {{if eq $.Active "project-configuration"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="7" cy="18" r="2"/></svg><span>Configuration</span></a><a class="nav-project-roles" href="/projects/{{.Project.Key}}/settings/roles" {{if eq $.Active "project-roles"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="3"/><circle cx="17" cy="9" r="2"/><path d="M3 20c.5-4 2.2-6 5-6s4.5 2 5 6M14 14c3 .2 4.8 2.2 5 6"/></svg><span>People and access</span></a><a class="nav-project-permissions" href="/projects/{{.Project.Key}}/settings/permissions" {{if eq $.Active "project-permissions"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 2.7 8.2 7 10 4.3-1.8 7-5.5 7-10V6z"/><path d="m9 12 2 2 4-5"/></svg><span>Permissions</span></a><a class="nav-project-notifications" href="/projects/{{.Project.Key}}/settings/notifications" {{if eq $.Active "project-notifications"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 8h18c0-1-3-1-3-8M10 21h4"/></svg><span>Notifications</span></a><a class="nav-project-issue-security" href="/projects/{{.Project.Key}}/settings/issue-security" {{if eq $.Active "project-issue-security"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 2.7 8.2 7 10 4.3-1.8 7-5.5 7-10V6z"/><circle cx="12" cy="11" r="2"/></svg><span>Issue security</span></a>{{end}}{{end}}{{end}}
     {{with .Navigation}}{{if .CanManageCurrentProject}}{{with .Current}}<a class="nav-project-settings" href="/projects/{{.Project.Key}}/settings" {{if eq $.Active "project-settings"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6M16 14v6"/></svg><span>Project settings</span></a>{{end}}{{end}}{{end}}
@@ -430,39 +431,50 @@
   <div class="app-shell">
   {{template "workspace_nav" .}}
   <main class="page" id="main-content" tabindex="-1">
-    <section class="welcome-panel">
-      <div><span class="eyebrow">Your work</span><h1>Welcome back{{if .User}}, {{.User.DisplayName}}{{end}}</h1><p>See what is moving, find the next priority, or create new work.</p></div>
-      <div class="welcome-actions">{{with .Navigation}}{{with .Current}}<a class="btn" href="{{.WorkURL}}">View all work</a>{{else}}<a class="btn" href="/projects">Browse projects</a>{{end}}{{else}}<a class="btn" href="/projects">Browse projects</a>{{end}}<button type="button" class="btn btn-primary" id="home-create-issue" hx-get="{{with .Navigation}}{{with .Current}}{{.CreateURL}}{{else}}/issues/new{{end}}{{else}}/issues/new{{end}}" hx-target="#modal-root" hx-swap="innerHTML" onclick="window.zzira.openModal(this)">Create issue</button></div>
-    </section>
-    <div class="dashboard-layout"><section class="dashboard-main"><div class="section-heading"><div><span class="eyebrow">Overview</span><h2>Work by status</h2></div>{{with .Navigation}}{{with .Current}}{{if .Board}}<a href="{{.BoardURL}}">Open board →</a>{{end}}{{end}}{{end}}</div><div class="dashboard-cards">
-      {{$data := .Data}}
-      {{range $data.StatusCounts}}
-      <div class="dash-card">
-        <div><span class="lozenge {{statusClass .Status.Category}}">{{.Status.Name}}</span><span class="dash-count">{{.Count}}</span></div><div class="stat-line" aria-hidden="true"><span style="width: {{.Count}}0%"></span></div>
-      </div>
-      {{end}}
-      <div class="dash-card">
-        <div><span class="muted">Assigned to me</span><span class="dash-count">{{$data.MyOpenIssues}}</span></div><div class="stat-line stat-line-accent" aria-hidden="true"><span style="width: {{$data.MyOpenIssues}}0%"></span></div>
-      </div>
-    </div></section>
-    <section class="activity-card home-notifications">
-      <div class="section-heading"><div><span class="eyebrow">Updates</span><h2>Recent activity</h2></div></div>
-      {{with .Data}}
-      {{range .Recent}}
-      <div class="notification">
-        <span class="activity-mark" aria-hidden="true"></span><div><strong><a href="/browse/{{.IssueKey}}">{{.IssueKey}}</a> · {{.Summary}}</strong><span class="muted">{{if .ActorName}}{{.ActorName}} · {{end}}<time datetime="{{.Created}}">{{.Created}}</time></span></div>
-      </div>
-      {{else}}
-      <div class="empty-state"><strong>No activity yet</strong><small>Changes to your team’s work will appear here.</small></div>
-      {{end}}
-      {{end}}
-    </section></div>
+    {{template "your_work" .}}
   </main>
   </div>
   <div id="modal-root"></div>
   <div id="sync-banner" class="sync-banner" role="status" aria-live="polite" aria-atomic="true" hidden></div>
 </body>
 </html>
+{{end}}
+
+{{define "your_work"}}
+<header class="page-header your-work-header">
+  <div><h1>Your work</h1>{{with .User}}<p>{{.DisplayName}}</p>{{end}}</div>
+  <button type="button" class="btn btn-primary" id="home-create-issue" hx-get="{{with .Navigation}}{{with .Current}}{{.CreateURL}}{{else}}/issues/new{{end}}{{else}}/issues/new{{end}}" hx-target="#modal-root" hx-swap="innerHTML" onclick="window.zzira.openModal(this)">Create issue</button>
+</header>
+{{with .Navigation}}{{with .Current}}
+<nav class="your-work-project" aria-label="Current project shortcuts">
+  <a class="your-work-project-name" href="{{.OverviewURL}}"><span class="workspace-avatar" aria-hidden="true">{{initials .Project.Name}}</span><span><strong>{{.Project.Name}}</strong><small>{{.Project.Key}}</small></span></a>
+  <div class="your-work-actions"><a class="btn" href="{{.WorkURL}}">View all work</a>{{if .BoardURL}}<a class="btn" href="{{.BoardURL}}">Open board</a>{{if .BacklogEnabled}}<a class="btn" href="{{.BacklogURL}}">Backlog</a>{{end}}{{end}}</div>
+</nav>
+{{else}}<p><a class="btn" href="/projects">Browse projects</a></p>{{end}}{{end}}
+<div class="your-work-grid">
+  <div class="your-work-main">
+    <section class="dashboard-main assigned-work" aria-labelledby="assigned-title">
+      <div class="section-heading"><h2 id="assigned-title">Assigned to me</h2>{{if .Data.Assigned}}<span class="muted">{{if gt .Data.MyOpenIssues (len .Data.Assigned)}}Showing {{len .Data.Assigned}} of {{end}}{{.Data.MyOpenIssues}} open</span>{{end}}</div>
+      {{if .Data.Assigned}}
+      <ul class="assigned-work-list">{{range .Data.Assigned}}
+        <li><a href="/browse/{{.Key}}"><span class="assigned-work-key">{{.Key}}</span><strong>{{.Summary}}</strong><span class="lozenge {{statusClass .Status.Category}}">{{.Status.Name}}</span></a></li>
+      {{end}}</ul>
+      {{else}}<div class="empty-state"><strong>No open work assigned to you</strong><small>Work items appear here when someone assigns them to you.</small></div>{{end}}
+    </section>
+    <section class="dashboard-main" aria-labelledby="work-status-title">
+      <h2 id="work-status-title">Work by status</h2>
+      {{if .Data.StatusCounts}}<ul class="dashboard-cards">{{range .Data.StatusCounts}}
+        <li class="dash-card"><div><span class="lozenge {{statusClass .Status.Category}}">{{.Status.Name}}</span><span class="dash-count">{{.Count}}</span></div><div class="stat-line" aria-hidden="true"><span style="width: {{.Share}}%"></span></div></li>
+      {{end}}</ul>{{else}}<p class="muted">No work items to show.</p>{{end}}
+    </section>
+  </div>
+  <section class="activity-card" aria-labelledby="recent-work-title">
+    <h2 id="recent-work-title">Recent activity</h2>
+    {{range .Data.Recent}}
+    <div class="notification"><span class="activity-mark" aria-hidden="true"></span><div><a href="/browse/{{.IssueKey}}"><span class="assigned-work-key">{{.IssueKey}}</span> {{.Summary}}</a><span class="muted">{{if .ActorName}}{{.ActorName}} · {{end}}<time datetime="{{.Created}}">{{.When}}</time></span></div></div>
+    {{else}}<div class="empty-state"><strong>No activity yet</strong><small>Updates across the workspace will appear here.</small></div>{{end}}
+  </section>
+</div>
 {{end}}
 
 {{define "page_issue"}}
@@ -531,7 +543,7 @@
   {{template "workspace_nav" .}}
   <main class="page page-fluid" id="main-content" tabindex="-1">
     <nav class="project-tabs" aria-label="{{.Data.Project.Name}} project"><a href="/projects/{{.Data.Project.Key}}">Overview</a>{{if .Data.BoardID}}<a href="/board/{{.Data.BoardID}}/backlog">Backlog</a><a href="/board/{{.Data.BoardID}}">Board</a>{{end}}<a href="/issues/{{.Data.Project.Key}}" aria-current="page">Work items</a></nav>
-    <header class="page-header"><div><span class="eyebrow">{{.Data.Project.Name}} · {{.Data.Project.Key}}</span><h1>All work</h1><p>Find and triage work without losing the issue context.</p></div><button type="button" class="btn btn-primary" hx-get="{{with .Navigation}}{{with .Current}}{{.CreateURL}}{{else}}/issues/new{{end}}{{else}}/issues/new{{end}}" hx-target="#modal-root" hx-swap="innerHTML" onclick="window.zzira.openModal(this)">Create issue</button></header>
+    <header class="page-header"><div><span class="eyebrow">{{.Data.Project.Name}} · {{.Data.Project.Key}}</span><h1>All work</h1></div><button type="button" class="btn btn-primary" hx-get="{{with .Navigation}}{{with .Current}}{{.CreateURL}}{{else}}/issues/new{{end}}{{else}}/issues/new{{end}}" hx-target="#modal-root" hx-swap="innerHTML" onclick="window.zzira.openModal(this)">Create issue</button></header>
     <section class="navigator-search" aria-labelledby="navigator-search-title">
       <div class="navigator-search-heading"><h2 id="navigator-search-title">Search work</h2><div class="navigator-search-tools"><form class="saved-filter-picker" method="get" action="/issues/{{.Data.Project.Key}}"><label class="sr-only" for="saved-filter">Saved filter</label><select id="saved-filter" name="filter"><option value="">Saved filters</option>{{range .Data.Filters}}<option value="{{.JiraID}}" {{if or (eq .ID $.Data.ActiveFilter) (eq (printf "%d" .JiraID) $.Data.ActiveFilter)}}selected{{end}}>{{if .Favourite}}★ {{end}}{{.Name}}</option>{{end}}</select><button class="btn" type="submit">Open</button></form><nav class="search-mode" aria-label="Search mode"><a href="{{.Data.BasicURL}}" {{if eq .Data.Mode "basic"}}aria-current="page"{{end}}>Basic</a><a href="{{.Data.AdvancedURL}}" {{if eq .Data.Mode "advanced"}}aria-current="page"{{end}}>JQL</a></nav></div></div>
       {{if eq .Data.Mode "advanced"}}
@@ -556,16 +568,7 @@
     </section>
     {{if .Data.CanBulk}}<form method="post" action="/issues/{{.Data.Project.Key}}/bulk/delete" data-bulk-delete-form>{{end}}
     {{if .Data.Notice}}<p class="form-success" role="status">{{.Data.Notice}}</p>{{end}}
-    <div class="list-toolbar"><div><strong>{{.Data.Total}} work item{{if ne .Data.Total 1}}s{{end}}</strong>{{if .Data.ResultStart}}<span class="muted">Showing {{.Data.ResultStart}}–{{.Data.ResultEnd}}</span>{{end}}</div><div class="navigator-view-tools">{{if .Data.CanBulk}}<label class="bulk-notification"><input type="checkbox" name="sendNotification" value="true" checked> Notify watchers</label><details class="bulk-move-picker"><summary class="btn">Move selected</summary><div><label>Destination project<select name="project">{{range .Data.Projects}}<option value="{{.ID}}" {{if eq .ID $.Data.Project.ID}}selected{{end}}>{{.Key}} · {{.Name}}</option>{{end}}</select></label><label>Work type<select name="issueType">{{range .Data.IssueTypes}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label><label>Parent key <span class="muted">(sub-tasks only)</span><input name="parent" placeholder="{{.Data.Project.Key}}-123"></label><button class="btn btn-primary" type="submit" formaction="/issues/{{.Data.Project.Key}}/bulk/move" hx-confirm="Move the selected work items?">Start move</button></div></details>{{if .Data.BulkTransitions}}<details class="bulk-move-picker"><summary class="btn">Transition selected</summary><div><label>Transition<select name="transition">{{range .Data.BulkTransitions}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label><button class="btn btn-primary" type="submit" formaction="/issues/{{.Data.Project.Key}}/bulk/transition" hx-confirm="Transition the selected work items?">Start transition</button></div></details>{{end}}{{if .Data.BulkRules}}<details class="bulk-move-picker bulk-automation-picker"><summary class="btn">Run automation</summary><div><p class="muted">A rule runs on each selected work item, fifty at a time.</p>{{$key := .Data.Project.Key}}{{range .Data.BulkRules}}<fieldset class="bulk-automation-rule"><legend>{{.Name}}</legend>{{$rule := .}}{{range .Prompts}}<label for="bulk-input-{{$rule.UUID}}-{{.VariableName}}">{{.DisplayName}}{{if .Required}} <span class="muted">(required)</span>{{end}}</label><input id="bulk-input-{{$rule.UUID}}-{{.VariableName}}" name="input_{{$rule.UUID}}_{{.VariableName}}" {{if eq .InputType "NUMBER"}}type="number"{{else if eq .InputType "DATE"}}type="date"{{end}}>{{end}}<button class="btn btn-primary" type="submit" name="rule" value="{{.UUID}}" formaction="/issues/{{$key}}/bulk/automation" hx-confirm="Run this rule on the selected work items?">Run {{.Name}}</button></fieldset>{{end}}</div></details>{{end}}<details class="bulk-move-picker bulk-edit-picker"><summary class="btn">Edit selected</summary><div><p class="muted">Tick each field to change; every ticked field is changed in one go.</p>
-<fieldset class="bulk-edit-field"><legend><label><input type="checkbox" name="field" value="assignee"> Assignee</label></legend><label>New assignee<select name="valueAssignee"><option value="">Unassigned</option>{{range .Data.Members}}<option value="{{.ID}}">{{.DisplayName}}</option>{{end}}</select></label></fieldset>
-{{with .Data.BulkReporter}}<fieldset class="bulk-edit-field"><legend><label><input type="checkbox" name="field" value="reporter"> Reporter</label></legend><label for="bulk-value-reporter">New reporter</label><select id="bulk-value-reporter" name="valueReporter" {{if .Required}}required{{end}}>{{if not .Required}}<option value="">None</option>{{end}}{{range .Options}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></fieldset>{{end}}
-<fieldset class="bulk-edit-field"><legend><label><input type="checkbox" name="field" value="priority"> Priority</label></legend><label>New priority<select name="valuePriority">{{range .Data.BulkPriorities}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label></fieldset>
-<fieldset class="bulk-edit-field"><legend><label><input type="checkbox" name="field" value="duedate"> Due date</label></legend><label>New due date<input type="date" name="valueDueDate"><small>Empty clears it</small></label></fieldset>
-<fieldset class="bulk-edit-field"><legend><label><input type="checkbox" name="field" value="labels"> Labels</label></legend><label>Labels<input name="valueLabels" placeholder="release, urgent"><small>Separated by commas</small></label><label>Labels change<select name="labelAction"><option value="add">Add to what is there</option><option value="remove">Remove from what is there</option></select></label></fieldset>
-{{if .Data.BulkComponents}}<fieldset class="bulk-edit-field"><legend><label><input type="checkbox" name="field" value="components"> Components</label></legend><label>Components<select name="valueComponents" multiple size="3">{{range .Data.BulkComponents}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label><label>Components change<select name="componentAction"><option value="set">Replace what is there</option><option value="add">Add to what is there</option><option value="remove">Remove from what is there</option></select><small>Replacing with none chosen clears them</small></label></fieldset>{{end}}
-{{if .Data.BulkVersions}}<fieldset class="bulk-edit-field"><legend><label><input type="checkbox" name="field" value="fixVersions"> Fix versions</label></legend><label>Fix versions<select name="valueFixVersions" multiple size="3">{{range .Data.BulkVersions}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label><label>Fix versions change<select name="versionAction"><option value="set">Replace what is there</option><option value="add">Add to what is there</option><option value="remove">Remove from what is there</option></select><small>Replacing with none chosen clears them</small></label></fieldset>{{end}}
-<div class="bulk-custom-fields" hx-get="/issues/{{.Data.Project.Key}}/bulk/fields" hx-trigger="toggle from:closest details once" hx-target="this" hx-swap="innerHTML"></div>
-<button class="btn btn-primary" type="submit" formaction="/issues/{{.Data.Project.Key}}/bulk/edit" hx-confirm="Change the selected work items?">Start edit</button></div></details><button class="btn" type="submit" formaction="/issues/{{.Data.Project.Key}}/bulk/watch">Watch selected</button><button class="btn" type="submit" formaction="/issues/{{.Data.Project.Key}}/bulk/unwatch">Unwatch selected</button><button class="btn btn-danger" type="submit" hx-confirm="Delete the selected work items? This cannot be undone.">Delete selected</button>{{end}}<span class="view-mode"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6h13M7 12h13M7 18h13"/><circle cx="4" cy="6" r=".8"/><circle cx="4" cy="12" r=".8"/><circle cx="4" cy="18" r=".8"/></svg> List</span><details class="column-picker"><summary class="btn">Columns</summary><fieldset><legend>Visible columns</legend><label><input type="checkbox" value="type" data-navigator-column checked> Type</label><label><input type="checkbox" value="status" data-navigator-column checked> Status</label><label><input type="checkbox" value="priority" data-navigator-column checked> Priority</label><label><input type="checkbox" value="assignee" data-navigator-column checked> Assignee</label><label><input type="checkbox" value="updated" data-navigator-column checked> Updated</label></fieldset></details></div></div>
+    <div class="list-toolbar"><div><strong>{{.Data.Total}} work item{{if ne .Data.Total 1}}s{{end}}</strong>{{if .Data.ResultStart}}<span class="muted">Showing {{.Data.ResultStart}}–{{.Data.ResultEnd}}</span>{{end}}</div><div class="navigator-view-tools">{{if .Data.CanBulk}}<label class="bulk-notification"><input type="checkbox" name="sendNotification" value="true" checked> Notify watchers</label><details class="bulk-move-picker"><summary class="btn">Move selected</summary><div><label>Destination project<select name="project">{{range .Data.Projects}}<option value="{{.ID}}" {{if eq .ID $.Data.Project.ID}}selected{{end}}>{{.Key}} · {{.Name}}</option>{{end}}</select></label><label>Work type<select name="issueType">{{range .Data.IssueTypes}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label><label>Parent key <span class="muted">(sub-tasks only)</span><input name="parent" placeholder="{{.Data.Project.Key}}-123"></label><button class="btn btn-primary" type="submit" formaction="/issues/{{.Data.Project.Key}}/bulk/move" hx-confirm="Move the selected work items?">Start move</button></div></details>{{if .Data.Issues}}<details class="bulk-move-picker" data-bulk-options="/issues/{{.Data.Project.Key}}/bulk/options/transition"><summary class="btn">Transition selected</summary><div data-bulk-panel></div></details>{{end}}{{if .Data.BulkRules}}<details class="bulk-move-picker bulk-automation-picker"><summary class="btn">Run automation</summary><div><p class="muted">A rule runs on each selected work item, fifty at a time.</p>{{$key := .Data.Project.Key}}{{range .Data.BulkRules}}<fieldset class="bulk-automation-rule"><legend>{{.Name}}</legend>{{$rule := .}}{{range .Prompts}}<label for="bulk-input-{{$rule.UUID}}-{{.VariableName}}">{{.DisplayName}}{{if .Required}} <span class="muted">(required)</span>{{end}}</label><input id="bulk-input-{{$rule.UUID}}-{{.VariableName}}" name="input_{{$rule.UUID}}_{{.VariableName}}" {{if eq .InputType "NUMBER"}}type="number"{{else if eq .InputType "DATE"}}type="date"{{end}}>{{end}}<button class="btn btn-primary" type="submit" name="rule" value="{{.UUID}}" formaction="/issues/{{$key}}/bulk/automation" hx-confirm="Run this rule on the selected work items?">Run {{.Name}}</button></fieldset>{{end}}</div></details>{{end}}{{if .Data.Issues}}<details class="bulk-move-picker bulk-edit-picker" data-bulk-options="/issues/{{.Data.Project.Key}}/bulk/options/edit"><summary class="btn">Edit selected</summary><div data-bulk-panel></div></details>{{end}}<button class="btn" type="submit" formaction="/issues/{{.Data.Project.Key}}/bulk/watch">Watch selected</button><button class="btn" type="submit" formaction="/issues/{{.Data.Project.Key}}/bulk/unwatch">Unwatch selected</button><button class="btn btn-danger" type="submit" hx-confirm="Delete the selected work items? This cannot be undone.">Delete selected</button>{{end}}<span class="view-mode"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6h13M7 12h13M7 18h13"/><circle cx="4" cy="6" r=".8"/><circle cx="4" cy="12" r=".8"/><circle cx="4" cy="18" r=".8"/></svg> List</span><details class="column-picker"><summary class="btn">Columns</summary><fieldset><legend>Visible columns</legend><label><input type="checkbox" value="type" data-navigator-column checked> Type</label><label><input type="checkbox" value="status" data-navigator-column checked> Status</label><label><input type="checkbox" value="priority" data-navigator-column checked> Priority</label><label><input type="checkbox" value="assignee" data-navigator-column checked> Assignee</label><label><input type="checkbox" value="updated" data-navigator-column checked> Updated</label></fieldset></details></div></div>
     <p class="sr-only" id="navigator-keyboard-help">Use J or Down Arrow for the next issue, K or Up Arrow for the previous issue, and O or Enter to open the selected issue.</p>
     <div class="navigator-workbench" data-navigator tabindex="0" aria-label="Issue search results and preview" aria-describedby="navigator-keyboard-help">
     <div class="issue-table-wrap"><table class="issue-list">
@@ -586,7 +589,10 @@
         {{end}}
       </tbody>
     </table></div>
-    <aside class="navigator-preview" id="navigator-preview" aria-label="Issue preview" aria-live="polite" aria-busy="false">{{if .Data.Selected}}{{template "issue_preview" .Data.Selected}}{{else}}<div class="empty-state"><strong>No issue selected</strong><small>Choose an issue to see its details here.</small></div>{{end}}</aside>
+    <aside class="navigator-preview" id="navigator-preview" tabindex="-1" aria-label="Issue preview" aria-live="polite" aria-busy="false">
+      <button class="btn preview-return" type="button" data-preview-return hidden>Back to results</button>
+      <div data-preview-content>{{if .Data.Selected}}{{template "issue_preview" .Data.Selected}}{{else}}<div class="empty-state"><strong>No issue selected</strong><small>Choose an issue to see its details here.</small></div>{{end}}</div>
+    </aside>
     </div>
     {{if gt .Data.PageCount 1}}<nav class="pagination" aria-label="Search results pages"><span>Page {{.Data.Page}} of {{.Data.PageCount}}</span><div>{{if .Data.PreviousURL}}<a class="btn" rel="prev" href="{{.Data.PreviousURL}}">Previous</a>{{else}}<span class="btn" aria-disabled="true">Previous</span>{{end}}{{if .Data.NextURL}}<a class="btn" rel="next" href="{{.Data.NextURL}}">Next</a>{{else}}<span class="btn" aria-disabled="true">Next</span>{{end}}</div></nav>{{end}}
     {{if .Data.CanBulk}}</form>{{end}}
@@ -596,6 +602,26 @@
   <div id="sync-banner" class="sync-banner" role="status" aria-live="polite" aria-atomic="true" hidden></div>
 </body>
 </html>
+{{end}}
+
+{{define "bulk_edit_options"}}
+<p class="muted">Tick each field to change; every ticked field is changed in one go.</p>
+<fieldset class="bulk-edit-field"><legend><label><input type="checkbox" name="field" value="assignee"> Assignee</label></legend><label>New assignee<select name="valueAssignee"><option value="">Unassigned</option>{{range .Members}}<option value="{{.ID}}">{{.DisplayName}}</option>{{end}}</select></label></fieldset>
+{{with .Reporter}}<fieldset class="bulk-edit-field"><legend><label><input type="checkbox" name="field" value="reporter"> Reporter</label></legend><label for="bulk-value-reporter">New reporter</label><select id="bulk-value-reporter" name="valueReporter" {{if .Required}}required{{end}}>{{if not .Required}}<option value="">None</option>{{end}}{{range .Options}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></fieldset>{{end}}
+<fieldset class="bulk-edit-field"><legend><label><input type="checkbox" name="field" value="priority"> Priority</label></legend><label>New priority<select name="valuePriority">{{range .Priorities}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label></fieldset>
+<fieldset class="bulk-edit-field"><legend><label><input type="checkbox" name="field" value="duedate"> Due date</label></legend><label>New due date<input type="date" name="valueDueDate"><small>Empty clears it</small></label></fieldset>
+<fieldset class="bulk-edit-field"><legend><label><input type="checkbox" name="field" value="labels"> Labels</label></legend><label>Labels<input name="valueLabels" placeholder="release, urgent"><small>Separated by commas</small></label><label>Labels change<select name="labelAction"><option value="add">Add to what is there</option><option value="remove">Remove from what is there</option></select></label></fieldset>
+{{if .Components}}<fieldset class="bulk-edit-field"><legend><label><input type="checkbox" name="field" value="components"> Components</label></legend><label>Components<select name="valueComponents" multiple size="3">{{range .Components}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label><label>Components change<select name="componentAction"><option value="set">Replace what is there</option><option value="add">Add to what is there</option><option value="remove">Remove from what is there</option></select><small>Replacing with none chosen clears them</small></label></fieldset>{{end}}
+{{if .Versions}}<fieldset class="bulk-edit-field"><legend><label><input type="checkbox" name="field" value="fixVersions"> Fix versions</label></legend><label>Fix versions<select name="valueFixVersions" multiple size="3">{{range .Versions}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label><label>Fix versions change<select name="versionAction"><option value="set">Replace what is there</option><option value="add">Add to what is there</option><option value="remove">Remove from what is there</option></select><small>Replacing with none chosen clears them</small></label></fieldset>{{end}}
+<div class="bulk-custom-fields">{{template "bulk_custom_fields" .}}</div>
+<button class="btn btn-primary" type="submit" formaction="/issues/{{.Project.Key}}/bulk/edit" hx-confirm="Change the selected work items?">Start edit</button>
+{{end}}
+
+{{define "bulk_transition_options"}}
+{{if .Transitions}}
+<label>Transition<select name="transition">{{range .Transitions}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
+<button class="btn btn-primary" type="submit" formaction="/issues/{{.Project.Key}}/bulk/transition" hx-confirm="Transition the selected work items?">Start transition</button>
+{{else}}<p class="muted" role="status">No transition is available for all selected work items. Change the selection and try again.</p>{{end}}
 {{end}}
 
 {{define "page_bulk_issue_task"}}
@@ -854,29 +880,7 @@
   <div class="app-shell">
   {{template "workspace_nav" .}}
   <main class="page" id="main-content" tabindex="-1">
-    <header class="page-header"><div><span class="eyebrow">Your work</span><h1>Dashboard</h1><p>A live view of delivery across your workspace.</p></div>{{with .Navigation}}{{with .Current}}<a class="btn" href="{{.WorkURL}}">View all work</a>{{else}}<a class="btn" href="/projects">Browse projects</a>{{end}}{{else}}<a class="btn" href="/projects">Browse projects</a>{{end}}</header>
-    <section class="dashboard-main"><div class="section-heading"><div><span class="eyebrow">Snapshot</span><h2>Work by status</h2></div>{{with .Navigation}}{{with .Current}}{{if .Board}}<a href="{{.BoardURL}}">Open board →</a>{{end}}{{end}}{{end}}</div><div class="dashboard-cards">
-      {{$data := .Data}}
-      {{range $data.StatusCounts}}
-      <div class="dash-card">
-        <div><span class="lozenge {{statusClass .Status.Category}}">{{.Status.Name}}</span><span class="dash-count">{{.Count}}</span></div><div class="stat-line" aria-hidden="true"><span style="width: {{.Count}}0%"></span></div>
-      </div>
-      {{end}}
-      <div class="dash-card">
-        <div><span class="muted">Assigned to me</span><span class="dash-count">{{$data.MyOpenIssues}}</span></div><div class="stat-line stat-line-accent" aria-hidden="true"><span style="width: {{$data.MyOpenIssues}}0%"></span></div>
-      </div>
-    </div></section>
-
-    <section class="activity-card dashboard-activity">
-      <div class="section-heading"><div><span class="eyebrow">Timeline</span><h2>Recent activity</h2></div></div>
-      {{range .Data.Recent}}
-      <div class="notification">
-        <span class="activity-mark" aria-hidden="true"></span><div><strong><a href="/browse/{{.IssueKey}}">{{.IssueKey}}</a> · {{.Summary}}</strong><span class="muted">{{if .ActorName}}{{.ActorName}} {{if eq .Op "upsert"}}updated{{else}}deleted{{end}} this work item · {{end}}<time datetime="{{.Created}}">{{.Created}}</time></span></div>
-      </div>
-      {{else}}
-      <div class="empty-state"><strong>No activity yet</strong><small>Changes across the project will appear here.</small></div>
-      {{end}}
-    </section>
+    {{template "your_work" .}}
   </main>
   </div>
   <div id="modal-root"></div>
@@ -894,15 +898,22 @@
   <div class="app-shell">{{template "workspace_nav" .}}
   <main class="page page-directory" id="main-content" tabindex="-1">
     <nav class="issue-breadcrumbs" aria-label="Breadcrumb"><span aria-current="page">Projects</span></nav>
-    <header class="page-header"><div><span class="eyebrow">Spaces</span><h1>{{if eq .Data.ViewState "archived"}}Archived projects{{else if eq .Data.ViewState "trash"}}Project trash{{else}}Projects{{end}}</h1><p>{{if eq .Data.ViewState "archived"}}Archived work stays retained and hidden until an administrator restores it.{{else if eq .Data.ViewState "trash"}}Restore a project during its 60-day recovery window or permanently delete it.{{else}}Browse every project, its board, work items, and active workflow.{{end}}</p></div>{{if and .Data.CanCreate (eq .Data.ViewState "active")}}<a class="btn btn-primary" href="/projects/new">Create project</a>{{end}}</header>
+    <header class="page-header"><div><h1>{{if eq .Data.ViewState "archived"}}Archived projects{{else if eq .Data.ViewState "trash"}}Project trash{{else}}Projects{{end}}</h1><p>{{if eq .Data.ViewState "archived"}}Archived work stays retained and hidden until an administrator restores it.{{else if eq .Data.ViewState "trash"}}Restore a project during its 60-day recovery window or permanently delete it.{{end}}</p></div>{{if and .Data.CanCreate (eq .Data.ViewState "active")}}<a class="btn btn-primary" href="/projects/new">Create project</a>{{end}}</header>
     {{if .Data.CanCreate}}<nav class="project-lifecycle-tabs" aria-label="Project status"><a href="/projects" {{if eq .Data.ViewState "active"}}aria-current="page"{{end}}>Active</a><a href="/projects?status=archived" {{if eq .Data.ViewState "archived"}}aria-current="page"{{end}}>Archived</a><a href="/projects?status=trash" {{if eq .Data.ViewState "trash"}}aria-current="page"{{end}}>Trash</a></nav>{{end}}
     {{if .Data.Notice}}<p class="form-success" role="status">{{.Data.Notice}}</p>{{end}}{{if .Data.Error}}<p class="form-error" role="alert">{{.Data.Error}}</p>{{end}}
+    <form class="project-directory-search" method="get" action="/projects">
+      {{if ne .Data.ViewState "active"}}<input type="hidden" name="status" value="{{.Data.ViewState}}">{{end}}
+      <label class="sr-only" for="directory-project-query">Find a project</label>
+      <input id="directory-project-query" type="search" name="q" value="{{.Data.Query}}" placeholder="Find by project name or key">
+      <button class="btn" type="submit">Search</button>
+      {{if .Data.Query}}<a class="btn" href="/projects{{if ne .Data.ViewState "active"}}?status={{.Data.ViewState}}{{end}}">Clear search</a>{{end}}
+    </form>
     <div class="directory-grid">
     {{range .Data.Projects}}<article class="directory-card project-card">
       <header><span class="project-card-avatar" aria-hidden="true">{{.Project.Key}}</span><div><h2>{{if eq $.Data.ViewState "active"}}<a href="/projects/{{.Project.Key}}">{{.Project.Name}}</a>{{else}}{{.Project.Name}}{{end}}</h2><p>{{.Project.Key}} · {{if eq .Project.ProjectTypeKey "service_desk"}}Service project{{else if eq .Project.ProjectTypeKey "business"}}Business project{{else}}Software project{{end}}</p></div></header>
       <dl><div><dt>Work items</dt><dd>{{.IssueCount}}</dd></div><div><dt>Workflow</dt><dd>{{.WorkflowName}}</dd></div><div><dt>Boards</dt><dd>{{.BoardCount}}</dd></div></dl>
-      {{if eq $.Data.ViewState "active"}}<footer><a href="/projects/{{.Project.Key}}">Open project</a><a href="/issues/{{.Project.Key}}">View work</a>{{with .PrimaryBoard}}<a href="/board/{{.ID}}/backlog">Plan backlog</a><a href="/board/{{.ID}}">Open board</a>{{end}}</footer>{{else}}<div class="project-lifecycle-meta"><span class="lozenge">{{.Project.LifecycleState}}</span>{{if .LifecycleActorName}}<span>Changed by {{.LifecycleActorName}}</span>{{end}}{{if .DeleteAfter}}<span>Scheduled for deletion after {{.DeleteAfter}}</span>{{end}}</div><footer class="project-lifecycle-actions"><form method="post" action="/projects/{{.Project.Key}}/lifecycle"><input type="hidden" name="action" value="restore"><button class="btn btn-primary" type="submit">Restore project</button></form>{{if eq $.Data.ViewState "trash"}}<details><summary class="btn btn-danger">Delete permanently</summary><form method="post" action="/projects/{{.Project.Key}}/lifecycle"><input type="hidden" name="action" value="delete"><p>This permanently deletes the project and all retained work. This cannot be undone.</p><button class="btn btn-danger" type="submit">Confirm permanent deletion</button></form></details>{{end}}</footer>{{end}}
-    </article>{{else}}<div class="empty-state"><strong>No projects yet</strong><small>Projects available to this workspace will appear here.</small></div>{{end}}
+      {{if eq $.Data.ViewState "active"}}<footer><a href="/projects/{{.Project.Key}}">Open project</a><a href="/issues/{{.Project.Key}}">View work</a>{{with .PrimaryBoardID}}<a href="/board/{{.}}/backlog">Plan backlog</a><a href="/board/{{.}}">Open board</a>{{end}}</footer>{{else}}<div class="project-lifecycle-meta"><span class="lozenge">{{.Project.LifecycleState}}</span>{{if .LifecycleActorName}}<span>Changed by {{.LifecycleActorName}}</span>{{end}}{{if .DeleteAfter}}<span>Scheduled for deletion after {{.DeleteAfter}}</span>{{end}}</div><footer class="project-lifecycle-actions"><form method="post" action="/projects/{{.Project.Key}}/lifecycle"><input type="hidden" name="action" value="restore"><button class="btn btn-primary" type="submit">Restore project</button></form>{{if eq $.Data.ViewState "trash"}}<details><summary class="btn btn-danger">Delete permanently</summary><form method="post" action="/projects/{{.Project.Key}}/lifecycle"><input type="hidden" name="action" value="delete"><p>This permanently deletes the project and all retained work. This cannot be undone.</p><button class="btn btn-danger" type="submit">Confirm permanent deletion</button></form></details>{{end}}</footer>{{end}}
+    </article>{{else}}<div class="empty-state"><strong>{{if $.Data.Query}}No projects match your search{{else}}No {{if ne $.Data.ViewState "active"}}{{$.Data.ViewState}} {{end}}projects to show{{end}}</strong></div>{{end}}
     </div>
   </main></div><div id="modal-root"></div><div id="sync-banner" class="sync-banner" role="status" aria-live="polite" aria-atomic="true" hidden></div>
 </body></html>

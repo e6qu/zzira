@@ -19,6 +19,19 @@ The Jira platform is the layer Jira Software and Jira Service Management share: 
 
 Operations marked *app* accept only a request authenticated as an installed app (a Connect JWT or ZZIRA's Forge app token); a user's token is refused, as in Jira.
 
+## Your work and project navigation
+
+Your work opens after sign-in. It shows your latest open assignments, the status
+of work you can see, and recent activity. Use the current project's shortcuts
+to open its issue list, board or backlog.
+
+Use the project switcher to filter by name or key. In the header, press
+`/` to focus the current project's search. Enter a work item key or text.
+Use **JQL** above the results for an advanced query or **Projects** to search
+for a project across the site. On narrow screens, selecting a result moves
+focus to its preview. Choose **Back to results** or press Escape to return to
+the result.
+
 ## Jira settings pages
 
 Every page under **Jira settings** is described by the doc for the surface it configures:

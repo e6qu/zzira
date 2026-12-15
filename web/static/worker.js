@@ -11,18 +11,22 @@ self.addEventListener('unhandledrejection', (e) => {
 
 const boot = (msg) => { try { self.postMessage({ type: 'info', message: msg }); } catch (_) {} };
 
-async function requiredAsset(path, label) {
+async function requiredModule(path, label) {
   let lastError;
   for (let attempt = 1; attempt <= 5; attempt++) {
     const controller = new AbortController();
-    const deadline = setTimeout(() => controller.abort(), 2_000);
+    const deadline = setTimeout(() => controller.abort(), 8_000);
     try {
       const response = await fetch(path, { signal: controller.signal });
       if (!response.ok) throw new Error('HTTP ' + response.status);
-      return await response.arrayBuffer();
+      if (typeof WebAssembly.compileStreaming === 'function' &&
+          response.headers.get('Content-Type') === 'application/wasm') {
+        return await WebAssembly.compileStreaming(response);
+      }
+      return await WebAssembly.compile(await response.arrayBuffer());
     } catch (error) {
       lastError = error;
-      if (attempt === 5) break;
+      if (error instanceof WebAssembly.CompileError || attempt === 5) break;
       const delay = 250 * (2 ** (attempt - 1));
       boot(`${label} retry ${attempt} in ${delay}ms (${error?.message ?? error})`);
       await new Promise(resolve => setTimeout(resolve, delay));
@@ -33,45 +37,34 @@ async function requiredAsset(path, label) {
   throw new Error(`${label} unavailable: ${lastError?.message ?? lastError}`);
 }
 
-importScripts('/static/sqlite/sqlite3.js?v=3', '/static/replica-storage.js?v=1', '/static/wasm/wasm_exec.js?go=1.27.4&v=58');
+importScripts('/static/sqlite/sqlite3.js?v=3', '/static/replica-storage.js?v=1', '/static/wasm/wasm_exec.js?go=1.27.4&v=59');
 
-async function startReplica() {
-    boot('boot: sqlite3.js + wasm_exec.js imported');
-    // The Go command runtime is a required part of the local-first client.
-    // Start loading it alongside SQLite so an immediate offline transition
-    // cannot interrupt a later, serial fetch after the page is usable.
-    const goWasm = requiredAsset('/static/zzira-worker.wasm?v=58', 'go worker wasm');
-    const sqlite3 = await sqlite3InitModule({
-      instantiateWasm(info, receive) {
-        (async () => {
-          try {
-            const resp = await fetch('/static/sqlite/sqlite3.wasm');
-            if (!resp.ok) throw new Error('sqlite3.wasm fetch HTTP ' + resp.status);
-            const bytes = await resp.arrayBuffer();
-            const results = await WebAssembly.instantiate(bytes, info);
-            receive(results.instance, results.module);
-          } catch (err) {
-            boot('sqlite3 wasm FAILED: ' + (err?.message ?? String(err)));
-            throw err;
-          }
-        })();
-        return undefined; // emscripten falls back to its own flow if we return nothing
-      },
-    });
-    boot('boot: sqlite3 module ready');
-    const replica = new URL(self.location.href).searchParams.get('replica');
-    const pool = await self.zziraReplicaStorage(sqlite3, replica, boot);
-    sqlite3.oo1.OpfsSAHDb = pool.OpfsSAHPoolDb;
-    boot('boot: OPFS SAH pool installed');
-    self.sqlite3 = sqlite3;
-    boot('boot: instantiating go worker');
-    const go = new Go();
-    const bytes = await goWasm;
-    const { instance } = await WebAssembly.instantiate(bytes, go.importObject);
-    // Keep this promise (and therefore the exclusive Web Lock) alive for the
-    // lifetime of the Go runtime. The browser releases it if this worker is
-    // terminated during a full-page navigation.
-    await go.run(instance);
+async function loadSQLite() {
+  const module = await requiredModule('/static/sqlite/sqlite3.wasm', 'sqlite3 wasm');
+  const sqlite3 = await sqlite3InitModule({
+    instantiateWasm(imports, receive) {
+      const instance = new WebAssembly.Instance(module, imports);
+      receive(instance, module);
+      return instance.exports;
+    },
+  });
+  boot('boot: sqlite3 module ready');
+  return sqlite3;
+}
+
+async function startReplica(replica) {
+  const [goModule, sqlite3] = await Promise.all([
+    requiredModule('/static/zzira-worker.wasm?v=59', 'go worker wasm'),
+    loadSQLite(),
+  ]);
+  const go = new Go();
+  const instance = await WebAssembly.instantiate(goModule, go.importObject);
+  const pool = await self.zziraReplicaStorage(sqlite3, replica, boot);
+  sqlite3.oo1.OpfsSAHDb = pool.OpfsSAHPoolDb;
+  self.sqlite3 = sqlite3;
+  boot('boot: OPFS SAH pool installed');
+  // Keep the exclusive Web Lock for the lifetime of the Go runtime.
+  await go.run(instance);
 }
 
 (async () => {
@@ -80,9 +73,9 @@ async function startReplica() {
     if (!replica || !/^[a-f0-9-]{36}$/.test(replica)) throw new Error('replica id is missing or invalid');
     if (self.navigator.locks) {
       boot('boot: waiting for replica lock');
-      await self.navigator.locks.request('zzira-opfs-' + replica, { mode: 'exclusive' }, startReplica);
+      await self.navigator.locks.request('zzira-opfs-' + replica, { mode: 'exclusive' }, () => startReplica(replica));
     } else {
-      await startReplica();
+      await startReplica(replica);
     }
   } catch (err) {
     self.postMessage({ type: 'error', message: String(err) });

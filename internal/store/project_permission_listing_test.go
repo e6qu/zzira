@@ -7,12 +7,7 @@ import (
 	"testing"
 )
 
-// TestProjectsWithPermissionsOutlivesAVanishedProject covers the seam between
-// listing the projects of a site and asking, project by project, what one
-// person may do with them. They are separate statements: a project archived,
-// trashed or deleted in between is gone by the time it is asked about, and
-// the page being built belongs to somebody who had nothing to do with that.
-func TestProjectsWithPermissionsOutlivesAVanishedProject(t *testing.T) {
+func TestProjectsWithPermissionsFiltersLifecycleAndGrants(t *testing.T) {
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("TEST_DATABASE_URL not set")
@@ -25,7 +20,7 @@ func TestProjectsWithPermissionsOutlivesAVanishedProject(t *testing.T) {
 	t.Cleanup(st.Close)
 
 	workspaceID, userID := NewID("ws"), NewID("usr")
-	staying, going := NewID("prj"), NewID("prj")
+	staying, going, hidden := NewID("prj"), NewID("prj"), NewID("prj")
 	exec := func(query string, args ...any) {
 		t.Helper()
 		if _, execErr := st.Pool.Exec(ctx, query, args...); execErr != nil {
@@ -43,6 +38,13 @@ func TestProjectsWithPermissionsOutlivesAVanishedProject(t *testing.T) {
 	exec(`INSERT INTO memberships(workspace_id,user_id,role) VALUES($1,$2,'member')`, workspaceID, userID)
 	exec(`INSERT INTO projects(id,workspace_id,key,name) VALUES($1,$2,'STAY','Still here')`, staying, workspaceID)
 	exec(`INSERT INTO projects(id,workspace_id,key,name) VALUES($1,$2,'GONE','On its way out')`, going, workspaceID)
+	exec(`INSERT INTO projects(id,workspace_id,key,name) VALUES($1,$2,'HIDE','Restricted')`, hidden, workspaceID)
+	exec(`INSERT INTO permission_schemes(workspace_id,id,name) VALUES($1,10001,'Readers'),($1,10002,'Restricted')`, workspaceID)
+	exec(`INSERT INTO permission_scheme_grants(workspace_id,scheme_id,permission_key,holder_type,holder_value)
+		VALUES($1,10001,'BROWSE_PROJECTS','user',$2)`, workspaceID, userID)
+	exec(`INSERT INTO project_permission_schemes(project_id,workspace_id,scheme_id)
+		VALUES($1,$4,10001),($2,$4,10001),($3,$4,10002)
+		ON CONFLICT(project_id) DO UPDATE SET scheme_id=EXCLUDED.scheme_id`, staying, going, hidden, workspaceID)
 
 	// What the question says about a project that is no longer active. A
 	// project in the trash is on its way out; a deleted one is not there at
@@ -52,8 +54,6 @@ func TestProjectsWithPermissionsOutlivesAVanishedProject(t *testing.T) {
 		t.Fatalf("permission on a trashed project: %v, want ErrPermissionSchemeNotFound", err)
 	}
 
-	// What the listing does with that answer: it leaves the project out,
-	// rather than failing the whole page over it.
 	granted, err := st.projectPermissionGranted(ctx, workspaceID, userID, going, "BROWSE_PROJECTS")
 	if err != nil || granted {
 		t.Fatalf("granted on a trashed project = %v, %v; want false and no error", granted, err)
@@ -62,13 +62,13 @@ func TestProjectsWithPermissionsOutlivesAVanishedProject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listing projects with one trashed: %v", err)
 	}
-	for _, project := range projects {
-		if project.ID == going {
-			t.Fatal("a trashed project was listed")
-		}
+	if len(projects) != 1 || projects[0].ID != staying {
+		t.Fatalf("browsable projects = %v, want only %s", projects, staying)
 	}
-	// A project that is removed outright, after the listing has named it, is
-	// the same to the reader: their page is built without it.
+	projects, err = st.ProjectsWithPermissions(ctx, workspaceID, userID, []string{"BROWSE_PROJECTS", "CREATE_ISSUES"})
+	if err != nil || len(projects) != 0 {
+		t.Fatalf("projects with both permissions = %v, %v; want none", projects, err)
+	}
 	exec(`DELETE FROM projects WHERE id=$1`, going)
 	if granted, err := st.projectPermissionGranted(ctx, workspaceID, userID, going, "BROWSE_PROJECTS"); err != nil || granted {
 		t.Fatalf("granted on a removed project = %v, %v; want false and no error", granted, err)

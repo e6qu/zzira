@@ -10,6 +10,23 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// NotificationBadgeHandler serves the caller's unread count for the shell.
+func (h *Handler) NotificationBadgeHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	workspaceID, userID, e := h.authWorkspace(r)
+	if e != nil {
+		writeJerr(w, e)
+		return
+	}
+	count, err := h.Store.UnreadNotificationCount(r.Context(), workspaceID, userID)
+	if err != nil {
+		log.Printf("notification badge: %v", err)
+		jiraError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"unreadCount": count})
+}
+
 // NotificationsHandler serves GET /rest/zzira/1/notifications — the caller's
 // synced notification list (newest first).
 func (h *Handler) NotificationsHandler(w http.ResponseWriter, r *http.Request) {

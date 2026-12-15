@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -25,6 +26,7 @@ import (
 	"github.com/e6qu/zzira/internal/render"
 	"github.com/e6qu/zzira/internal/secretbox"
 	"github.com/e6qu/zzira/internal/store"
+	"github.com/e6qu/zzira/internal/workflow"
 )
 
 type Handler struct {
@@ -106,48 +108,40 @@ type createDialogData struct {
 }
 
 type projectIssuesData struct {
-	Project         *models.Project
-	Projects        []*models.Project
-	IssueTypes      []models.IssueType
-	BulkTransitions []models.WorkflowTransition
+	Project    *models.Project
+	Projects   []*models.Project
+	IssueTypes []models.IssueType
 	// BulkRules are the manual automation rules that cover this project, which
 	// a selection can be run through.
-	BulkRules []manualRuleView
-	// BulkPriorities are the priorities a bulk edit can set, which are the
-	// project's own. BulkComponents and BulkVersions are the same for the
-	// two list fields a project owns.
-	BulkReporter   *models.CreateFieldMeta
-	BulkPriorities []models.Priority
-	BulkComponents []*models.ProjectComponent
-	BulkVersions   []*models.Version
-	BoardID        string
-	Issues         []*models.Issue
-	Selected       *models.Issue
-	Statuses       []models.Status
-	Members        []*models.User
-	Filters        []*models.Filter
-	ActiveFilter   string
-	Chips          []navigatorChip
-	SaveJQL        string
-	Mode           string
-	JQL            string
-	Text           string
-	Status         string
-	Assignee       string
-	Sort           string
-	Direction      string
-	Total          int
-	ResultStart    int
-	ResultEnd      int
-	Page           int
-	PageCount      int
-	PreviousURL    string
-	NextURL        string
-	BasicURL       string
-	AdvancedURL    string
-	SortURLs       map[string]string
-	JQLError       string
-	CanBulk        bool
+	BulkRules    []manualRuleView
+	BoardID      string
+	Issues       []*models.Issue
+	Selected     *models.Issue
+	Statuses     []models.Status
+	Members      []*models.User
+	Filters      []*models.Filter
+	ActiveFilter string
+	Chips        []navigatorChip
+	SaveJQL      string
+	Mode         string
+	JQL          string
+	Text         string
+	Status       string
+	Assignee     string
+	Sort         string
+	Direction    string
+	Total        int
+	ResultStart  int
+	ResultEnd    int
+	Page         int
+	PageCount    int
+	PreviousURL  string
+	NextURL      string
+	BasicURL     string
+	AdvancedURL  string
+	SortURLs     map[string]string
+	JQLError     string
+	CanBulk      bool
 	// Notice is what a bulk action that ran here has just done, said where it
 	// was started, the way the settings pages say what they saved.
 	Notice string
@@ -172,6 +166,8 @@ const navigatorPageSize = 50
 var navigatorSortFields = map[string]struct{}{
 	"key": {}, "summary": {}, "status": {}, "priority": {}, "assignee": {}, "updated": {},
 }
+
+var navigatorIssueKey = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*-[1-9][0-9]*$`)
 
 type navigatorParams struct {
 	Mode      string
@@ -239,7 +235,14 @@ func compileNavigatorSearch(ctx context.Context, st *store.Store, workspaceID, p
 	} else {
 		terms := []jql.Node{}
 		if p.Text != "" {
-			terms = append(terms, jql.Text{Value: p.Text})
+			var text jql.Node = jql.Text{Value: p.Text}
+			if navigatorIssueKey.MatchString(p.Text) {
+				text = jql.Or{Terms: []jql.Node{
+					jql.Clause{Field: "key", Op: "=", Values: []string{strings.ToUpper(p.Text)}},
+					text,
+				}}
+			}
+			terms = append(terms, text)
 		}
 		if p.Status != "" {
 			terms = append(terms, jql.Clause{Field: "status", Op: "=", Values: []string{p.Status}})
@@ -295,7 +298,11 @@ func compileNavigatorSearch(ctx context.Context, st *store.Store, workspaceID, p
 func basicAsJQL(p navigatorParams) string {
 	parts := make([]string, 0, 4)
 	if p.Text != "" {
-		parts = append(parts, strconv.Quote(p.Text))
+		text := strconv.Quote(p.Text)
+		if navigatorIssueKey.MatchString(p.Text) {
+			text = "(key = " + strconv.Quote(strings.ToUpper(p.Text)) + " OR " + text + ")"
+		}
+		parts = append(parts, text)
 	}
 	if p.Status != "" {
 		parts = append(parts, "status = "+strconv.Quote(p.Status))
@@ -1414,23 +1421,7 @@ func sessionCookieName() string { return "zzira_session" }
 // ---- pages ----
 
 func (h *Handler) Home(w http.ResponseWriter, r *http.Request) {
-	user := h.currentUser(r)
-	if user == nil {
-		http.Redirect(w, r, "/login", http.StatusSeeOther)
-		return
-	}
-	wsID, ok := h.memberWorkspace(r, user)
-	if !ok {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	stats, err := h.Store.DashboardData(r.Context(), wsID, user.ID)
-	if err != nil {
-		log.Printf("dashboard: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	h.writeWorkspacePage(w, r, "page_home", user, wsID, stats, "dashboard", "")
+	h.yourWork(w, r, "page_home")
 }
 
 func (h *Handler) CreateDialog(w http.ResponseWriter, r *http.Request) {
@@ -1765,7 +1756,7 @@ func (h *Handler) ProjectIssues(w http.ResponseWriter, r *http.Request, key stri
 		http.NotFound(w, r)
 		return
 	}
-	boards, err := h.Store.BoardsByWorkspace(r.Context(), wsID)
+	boardID, err := h.Store.PrimaryBoardID(r.Context(), wsID, project.ID)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -1806,9 +1797,10 @@ func (h *Handler) ProjectIssues(w http.ResponseWriter, r *http.Request, key stri
 	params := parseNavigatorParams(values)
 	// The status filter offers the site's statuses, so it reads in the same
 	// language as the results below it. What it submits is still the id.
-	translateStatuses(h.readerMetadataNames(r.Context(), wsID, user.ID), statuses)
+	metadataNames := h.readerMetadataNames(r.Context(), wsID, user.ID)
+	translateStatuses(metadataNames, statuses)
 	data := projectIssuesData{
-		Notice:  r.URL.Query().Get("notice"),
+		Notice: r.URL.Query().Get("notice"), BoardID: boardID,
 		Project: project, Statuses: statuses, Members: members, Filters: filters, ActiveFilter: activeFilter,
 		Mode: params.Mode, JQL: params.JQL, Text: params.Text, Status: params.Status, Assignee: params.Assignee,
 		Sort: params.Sort, Direction: params.Direction, Page: params.Page, SortURLs: map[string]string{},
@@ -1826,12 +1818,6 @@ func (h *Handler) ProjectIssues(w http.ResponseWriter, r *http.Request, key stri
 		if err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
-		}
-	}
-	for _, board := range boards {
-		if board.ProjectID == project.ID {
-			data.BoardID = board.ID
-			break
 		}
 	}
 	data.Chips = navigatorChips(project.Key, params, members)
@@ -1863,7 +1849,7 @@ func (h *Handler) ProjectIssues(w http.ResponseWriter, r *http.Request, key stri
 			} else {
 				// The results read in the language the person chose, as the
 				// work item view does; the JQL that found them is unchanged.
-				translateIssues(h.readerMetadataNames(r.Context(), wsID, user.ID), issues)
+				translateIssues(metadataNames, issues)
 				data.Issues, data.Total = issues, total
 				if len(issues) > 0 {
 					data.Selected = issues[0]
@@ -1909,27 +1895,6 @@ func (h *Handler) ProjectIssues(w http.ResponseWriter, r *http.Request, key stri
 		data.SortURLs[field] = navigatorURL(project.Key, sortParams, 1)
 	}
 	if data.CanBulk && len(data.Issues) > 0 {
-		data.BulkTransitions, err = h.commonBulkTransitions(r.Context(), wsID, user.ID, data.Issues)
-		if err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-		if data.BulkReporter, err = h.Commands.BulkReporterField(r.Context(), wsID, user.ID, data.Issues); err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-		if data.BulkPriorities, err = h.Store.PrioritiesForProject(r.Context(), wsID, project.ID); err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-		if data.BulkComponents, err = h.Store.Components(r.Context(), wsID, project.ID, "", "name"); err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-		if data.BulkVersions, err = h.Store.ProjectVersions(r.Context(), project.ID); err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
 		// The rules somebody can run by hand here, so a selection can be run
 		// through one as the API's own bulk invocation does.
 		if data.BulkRules, err = h.manualRulesFor(r, wsID, project.ID); err != nil {
@@ -1942,10 +1907,17 @@ func (h *Handler) ProjectIssues(w http.ResponseWriter, r *http.Request, key stri
 
 func (h *Handler) commonBulkTransitions(ctx context.Context, workspaceID, userID string, issues []*models.Issue) ([]models.WorkflowTransition, error) {
 	common := map[string]models.WorkflowTransition{}
+	workflows := map[[2]string]workflow.Workflow{}
 	for index, issue := range issues {
-		wf, err := h.Store.WorkflowForProjectAndIssueType(ctx, issue.ProjectID, issue.IssueType.ID)
-		if err != nil {
-			return nil, err
+		key := [2]string{issue.ProjectID, issue.IssueType.ID}
+		wf, known := workflows[key]
+		if !known {
+			var err error
+			wf, err = h.Store.WorkflowForProjectAndIssueType(ctx, issue.ProjectID, issue.IssueType.ID)
+			if err != nil {
+				return nil, err
+			}
+			workflows[key] = wf
 		}
 		evaluation, err := h.Store.IssueWorkflowEvaluation(ctx, workspaceID, userID, issue)
 		if err != nil {
@@ -1965,6 +1937,9 @@ func (h *Handler) commonBulkTransitions(ctx context.Context, workspaceID, userID
 					delete(common, id)
 				}
 			}
+		}
+		if len(common) == 0 {
+			break
 		}
 	}
 	result := make([]models.WorkflowTransition, 0, len(common))
