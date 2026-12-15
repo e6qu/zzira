@@ -1,8 +1,7 @@
 # Build stage: compile the server (static) and the browser worker (wasm).
-# The Go image comes from the Amazon ECR Public copy of Docker's official
-# images, pinned to the same index digest Docker Hub serves: Docker Hub limits
-# anonymous pulls per address, and the shared CI runners exhaust it.
-FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS build
+# The Google mirror serves the same index digest as Docker Hub. Shared runners
+# can exhaust Docker Hub's anonymous pull limit.
+FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS build
 ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=dev
@@ -12,14 +11,15 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w -X github.com/e6qu/zzira/internal/build.Version=$VERSION" -o /out/zzira-server ./cmd/server
 RUN CGO_ENABLED=0 GOOS=js GOARCH=wasm go build -trimpath -ldflags "-s -w -X github.com/e6qu/zzira/internal/build.Version=$VERSION" -o /out/zzira-worker.wasm ./cmd/client
-RUN cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" /out/wasm_exec.js
+RUN mkdir -p web/static/wasm \
+ && cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" web/static/wasm/wasm_exec.js \
+ && cp /out/zzira-worker.wasm web/static/zzira-worker.wasm \
+ && make compressed-assets
 
 # Runtime: scratch — the static binary is the entire dependency surface.
 FROM scratch
 COPY --from=build /out/zzira-server /zzira-server
-COPY web/static /static
-COPY --from=build /out/zzira-worker.wasm /static/zzira-worker.wasm
-COPY --from=build /out/wasm_exec.js /static/wasm/wasm_exec.js
+COPY --from=build /src/web/static /static
 # The demo scenario the -mode=demo flag defaults to. Without it in the image,
 # the documented `docker compose exec zzira /zzira-server -mode=demo` answers
 # "open demo/company.json: no such file or directory" -- the mode cannot build

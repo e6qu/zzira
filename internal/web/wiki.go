@@ -856,7 +856,11 @@ func (h *Handler) wikiBlogPost(w http.ResponseWriter, r *http.Request, creating 
 	if !editing && r.Method == http.MethodGet && post.ID != "" && post.Status == "current" {
 		h.recordWikiView(r, ws, user.ID, "blogpost", post.ID)
 	}
-	people, err := h.wikiMentions(r, ws, &post.Body, blogComments, blogInlineComments)
+	mentionBody := &post.Body
+	if editing {
+		mentionBody = nil
+	}
+	people, err := h.wikiMentions(r, ws, mentionBody, blogComments, blogInlineComments)
 	if err != nil {
 		http.Error(w, "Could not load people to mention.", 500)
 		return
@@ -1458,7 +1462,9 @@ func (h *Handler) wikiMentions(r *http.Request, ws string, body *models.WikiBody
 	for _, person := range people {
 		names[person.ID] = person.DisplayName
 	}
-	body.Value = wikimarkup.LabelMentions(body.Value, names)
+	if body != nil {
+		body.Value = wikimarkup.LabelMentions(body.Value, names)
+	}
 	var label func([]wikiCommentNode)
 	label = func(nodes []wikiCommentNode) {
 		for _, node := range nodes {
@@ -1815,7 +1821,13 @@ func (h *Handler) wikiPage(w http.ResponseWriter, r *http.Request, edit bool) {
 	if !edit && r.Method == http.MethodGet && page.ID != "" && page.Status == "current" {
 		h.recordWikiView(r, ws, user.ID, "page", page.ID)
 	}
-	data.MentionPeople, err = h.wikiMentions(r, ws, &page.Body, data.Comments, data.InlineComments)
+	mentionBody := &page.Body
+	if edit && data.SourceMode {
+		// The source editor and its live session must start with identical
+		// storage. Adding a display label would be sent as someone else's edit.
+		mentionBody = nil
+	}
+	data.MentionPeople, err = h.wikiMentions(r, ws, mentionBody, data.Comments, data.InlineComments)
 	if err != nil {
 		http.Error(w, "Could not load people to mention.", 500)
 		return

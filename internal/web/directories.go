@@ -22,8 +22,7 @@ type projectDirectoryCard struct {
 	Project            *models.Project
 	IssueCount         int
 	WorkflowName       string
-	Boards             []*models.Board
-	PrimaryBoard       *models.Board
+	PrimaryBoardID     string
 	BoardCount         int
 	LifecycleActorName string
 	DeleteAfter        string
@@ -33,6 +32,7 @@ type projectsPageData struct {
 	Projects  []projectDirectoryCard
 	CanCreate bool
 	ViewState string
+	Query     string
 	Notice    string
 	Error     string
 }
@@ -303,28 +303,44 @@ func (h *Handler) ProjectsPage(w http.ResponseWriter, r *http.Request) {
 	for _, item := range workflows {
 		workflowNames[item.ID] = item.Name
 	}
-	boards, err := h.Store.BoardsByWorkspace(r.Context(), wsID)
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	data := projectsPageData{Projects: make([]projectDirectoryCard, 0, len(projects)), CanCreate: isAdmin, ViewState: viewState, Notice: r.URL.Query().Get("notice"), Error: r.URL.Query().Get("error")}
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	match := strings.ToLower(query)
+	projectIDs := make([]string, 0, len(projects))
+	displayed := make([]*models.Project, 0, len(projects))
 	for _, project := range projects {
-		var issueCount, boardCount int
-		if viewState == "active" {
-			issueCount, err = h.Store.IssueCountByProject(r.Context(), wsID, project.ID, user.ID)
-		} else {
-			issueCount, boardCount, err = h.Store.ProjectStoredCounts(r.Context(), wsID, project.ID)
+		if strings.Contains(strings.ToLower(project.Name), match) || strings.Contains(strings.ToLower(project.Key), match) {
+			projectIDs = append(projectIDs, project.ID)
+			displayed = append(displayed, project)
+		}
+	}
+	var issueCounts map[string]int
+	var boards map[string]store.ProjectBoardSummary
+	if viewState == "active" {
+		issueCounts, err = h.Store.DirectoryIssueCounts(r.Context(), wsID, user.ID, projectIDs)
+		if err == nil {
+			boards, err = h.Store.ProjectBoardSummaries(r.Context(), wsID, projectIDs)
 		}
 		if err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
+	}
+	data := projectsPageData{Projects: make([]projectDirectoryCard, 0, len(displayed)), CanCreate: isAdmin, ViewState: viewState, Query: query, Notice: r.URL.Query().Get("notice"), Error: r.URL.Query().Get("error")}
+	for _, project := range displayed {
+		board := boards[project.ID]
+		issueCount, boardCount := issueCounts[project.ID], board.Count
+		if viewState != "active" {
+			issueCount, boardCount, err = h.Store.ProjectStoredCounts(r.Context(), wsID, project.ID)
+			if err != nil {
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+		}
 		workflowName := workflowNames[project.WorkflowID]
 		if workflowName == "" {
 			workflowName = workflow.Default().Name
 		}
-		card := projectDirectoryCard{Project: project, IssueCount: issueCount, WorkflowName: workflowName, BoardCount: boardCount}
+		card := projectDirectoryCard{Project: project, IssueCount: issueCount, WorkflowName: workflowName, BoardCount: boardCount, PrimaryBoardID: board.PrimaryID}
 		if project.LifecycleActor != "" {
 			actor, actorErr := h.Store.MemberByID(r.Context(), wsID, project.LifecycleActor)
 			if actorErr == nil {
@@ -334,15 +350,6 @@ func (h *Handler) ProjectsPage(w http.ResponseWriter, r *http.Request) {
 		if project.TrashedAt != "" {
 			if trashedAt, parseErr := time.Parse(time.RFC3339, project.TrashedAt); parseErr == nil {
 				card.DeleteAfter = trashedAt.Add(60 * 24 * time.Hour).Format(h.siteLook(r, wsID).DateDay)
-			}
-		}
-		for _, board := range boards {
-			if board.ProjectID == project.ID {
-				card.Boards = append(card.Boards, board)
-				card.BoardCount++
-				if card.PrimaryBoard == nil {
-					card.PrimaryBoard = board
-				}
 			}
 		}
 		data.Projects = append(data.Projects, card)

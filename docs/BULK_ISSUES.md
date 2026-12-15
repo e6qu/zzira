@@ -143,16 +143,16 @@ them through bulk move and bulk transition instead.
 
 ## In the navigator
 
-**Edit selected** offers a field per fieldset: tick a field and fill its box.
-The custom fields are the ones shared by every work type in the project,
-because the selection is whatever is ticked -- a field only some types carry
-would fail for the rest. The custom fields are fetched when the
-editor is opened, not with the page around it: reading them means reading the
-whole site's create metadata, and a page of work items should not pay for an
-editor nobody opened. What a field is, and whether it may be set at all, is
-read from the project when the edit is submitted rather than taken from the
-form, so a form naming another field changes nothing. An emptied box clears
-the field, as the single-item editor does; a date and time is read as UTC.
+Tick the work items before opening **Edit selected** or **Transition selected**.
+The editor loads built-in and custom fields when it opens. Reporter availability
+depends on the selected items, and the transition picker shows transitions
+available to all of them. The custom fields apply to every work type in the
+project. Changing the selection closes the picker so you can reopen it with
+fresh options.
+
+Tick each field you want to update and fill in its value. ZZIRA resolves the
+field rules again when you submit. An empty value clears an optional field. The
+editor reads dates and times as UTC.
 
 ## See also
 

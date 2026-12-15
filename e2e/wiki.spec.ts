@@ -279,6 +279,9 @@ test('wiki space, rich page, access, stale edits, child pages, history, trash an
   const stale = await context.newPage();
   await stale.goto(pageURL + '/edit');
   await expect(stale.locator('[data-wiki-live-sync]')).toContainText('Live editing is on');
+  // The task's assignee is stored as an unlabeled mention. Opening a source
+  // editor must leave that storage intact when it joins the live session.
+  await expect(stale.getByRole('textbox', { name: 'Page content' })).toHaveValue(/<ri:user ri:account-id="[^"]+"\s*\/>\s*<\/ac:link>/);
   await page.getByRole('link', { name: 'Edit page', exact: true }).click();
   await page.getByRole('textbox', { name: 'Page content' }).fill('Run checks before publishing.');
   await page.getByLabel('What changed?').fill('Added release checks');

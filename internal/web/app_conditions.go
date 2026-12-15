@@ -10,13 +10,17 @@ import (
 // appConditionFactsFor are what Connect conditions may ask about a person, in
 // a project and on a work item when a module is shown with them.
 func (h *Handler) appConditionFactsFor(ctx context.Context, workspaceID string, user *models.User, project *models.Project, issue *models.Issue) appRuntime.ConnectConditionFacts {
-	facts := appRuntime.ConnectConditionFacts{}
+	var admin bool
+	if user != nil {
+		admin, _ = h.Store.IsAdmin(ctx, workspaceID, user.ID)
+	}
+	return h.appConditionFactsWithAdmin(ctx, workspaceID, user, admin, project, issue)
+}
+
+func (h *Handler) appConditionFactsWithAdmin(ctx context.Context, workspaceID string, user *models.User, admin bool, project *models.Project, issue *models.Issue) appRuntime.ConnectConditionFacts {
+	facts := appRuntime.ConnectConditionFacts{LoggedIn: user != nil, SiteAdmin: admin}
 	if user == nil {
 		return facts
-	}
-	facts.LoggedIn = true
-	if admin, err := h.Store.IsAdmin(ctx, workspaceID, user.ID); err == nil {
-		facts.SiteAdmin = admin
 	}
 	projectID := ""
 	if project != nil {

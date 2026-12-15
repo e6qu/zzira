@@ -178,6 +178,50 @@ func (s *Store) BoardsByWorkspace(ctx context.Context, workspaceID string) ([]*m
 	return out, rows.Err()
 }
 
+// PrimaryBoardID returns the first board in the same order used by the
+// project board list, without loading board configuration for a link.
+func (s *Store) PrimaryBoardID(ctx context.Context, workspaceID, projectID string) (string, error) {
+	var id string
+	err := s.Pool.QueryRow(ctx, `
+		SELECT b.id FROM boards b JOIN projects p ON p.id=b.project_id
+		WHERE p.workspace_id=$1 AND p.id=$2 AND p.lifecycle_state='ACTIVE'
+		ORDER BY b.name,b.id LIMIT 1`, workspaceID, projectID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
+type ProjectBoardSummary struct {
+	PrimaryID string
+	Count     int
+}
+
+func (s *Store) ProjectBoardSummaries(ctx context.Context, workspaceID string, projectIDs []string) (map[string]ProjectBoardSummary, error) {
+	summaries := make(map[string]ProjectBoardSummary, len(projectIDs))
+	if len(projectIDs) == 0 {
+		return summaries, nil
+	}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT b.project_id, (array_agg(b.id ORDER BY b.name,b.id))[1], count(*)
+		FROM boards b JOIN projects p ON p.id=b.project_id
+		WHERE p.workspace_id=$1 AND p.lifecycle_state='ACTIVE' AND p.id=ANY($2)
+		GROUP BY b.project_id`, workspaceID, projectIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var summary ProjectBoardSummary
+		if err := rows.Scan(&id, &summary.PrimaryID, &summary.Count); err != nil {
+			return nil, err
+		}
+		summaries[id] = summary
+	}
+	return summaries, rows.Err()
+}
+
 func boardFilterQuery(board *models.Board, selectedQuickFilters []string, assignee string) (*jql.Query, error) {
 	terms := make([]jql.Node, 0, len(selectedQuickFilters)+2)
 	if strings.TrimSpace(board.FilterJQL) != "" {

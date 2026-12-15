@@ -31,7 +31,7 @@ you need those files to survive server-container replacement.
 ## Run from source
 
 Use the Go version in [go.mod](../go.mod), Docker Compose for PostgreSQL, and
-Node.js 24 LTS for browser tests. Compose uses PostgreSQL 17.11; existing
+Node.js 24 LTS for browser tests. Compose uses PostgreSQL 17.12. Existing
 PostgreSQL 17 development volumes remain compatible.
 
 ```sh
@@ -40,8 +40,8 @@ make build
 make dev
 ```
 
-`make build` compiles the server and browser worker and copies the WASM runtime
-assets. `make dev` migrates, seeds the minimal site and starts the server on
+`make build` compiles the server and browser worker, copies the WASM runtime
+assets and precompresses the larger browser assets. `make dev` migrates, seeds the minimal site and starts the server on
 <http://localhost:8080>. Rebuild after changing embedded templates or shared Go
 renderer code; restart the server to use the new templates.
 

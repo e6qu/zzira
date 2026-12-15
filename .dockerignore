@@ -12,3 +12,5 @@ docker-compose.yml
 Dockerfile
 .github/
 web/static/zzira-worker.wasm
+web/static/*.gz*
+web/static/**/*.gz*

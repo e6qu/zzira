@@ -8,8 +8,8 @@
 // own navigation history and network observability. The private page cache
 // is instead purged by app.js posting CLEAR_PRIVATE_CACHE once it detects it
 // landed on /login or /signed-out, independent of how that page was reached.
-const STATIC_CACHE = 'zzira-static-v72';
-const PAGE_CACHE = 'zzira-pages-v72';
+const STATIC_CACHE = 'zzira-static-v74';
+const PAGE_CACHE = 'zzira-pages-v74';
 const CURRENT_CACHES = new Set([STATIC_CACHE, PAGE_CACHE]);
 const STATIC_PREFIX = '/static/';
 
@@ -42,17 +42,21 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  if (url.pathname.startsWith(STATIC_PREFIX)) {
+  if (url.pathname.startsWith(STATIC_PREFIX) && !req.headers.has('Range')) {
+    let cacheWrite;
     event.respondWith((async () => {
-      const hit = await caches.match(req);
+      const hit = await caches.match(req, { cacheName: STATIC_CACHE }).catch(() => undefined);
       if (hit) return hit;
       const res = await fetch(req);
-      if (res.ok) {
-        const cache = await caches.open(STATIC_CACHE);
-        await cache.put(req, res.clone());
+      if (res.status === 200) {
+        const copy = res.clone();
+        cacheWrite = caches.open(STATIC_CACHE).then(cache => cache.put(req, copy)).catch(() => {});
       }
       return res;
-    })());
+    })().then(response => {
+      if (cacheWrite) event.waitUntil(cacheWrite);
+      return response;
+    }));
     return;
   }
 

@@ -522,19 +522,21 @@ func (s *Store) ProjectIDsForPermissionScheme(ctx context.Context, workspaceID s
 	return ids, rows.Err()
 }
 
-func globalPermissionForUser(ctx context.Context, tx pgx.Tx, workspaceID, userID, permission string) (bool, error) {
-	if userID == "" {
-		return false, nil
-	}
-	var admin bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(
+const siteAdminRoleBound = `EXISTS(
 		SELECT 1 FROM role_bindings rb JOIN sites si ON
 		 (rb.scope_type='site' AND rb.scope_id=si.id::text) OR
 		 (rb.scope_type='organization' AND rb.scope_id=si.organization_id::text)
 		WHERE si.workspace_id=$1 AND rb.role_key IN ('atlassian/org-admin','atlassian/site-admin')
 		AND ((rb.principal_type='user' AND rb.principal_id=$2) OR
 		 (rb.principal_type='group' AND EXISTS(SELECT 1 FROM group_members gm JOIN groups g ON g.id=gm.group_id JOIN directories d ON d.id=g.directory_id WHERE gm.group_id::text=rb.principal_id AND gm.user_id=$2 AND d.active)))
-	)`, workspaceID, userID).Scan(&admin); err != nil {
+	)`
+
+func globalPermissionForUser(ctx context.Context, tx pgx.Tx, workspaceID, userID, permission string) (bool, error) {
+	if userID == "" {
+		return false, nil
+	}
+	var admin bool
+	if err := tx.QueryRow(ctx, `SELECT `+siteAdminRoleBound, workspaceID, userID).Scan(&admin); err != nil {
 		return false, err
 	}
 	if admin {
@@ -605,29 +607,39 @@ func (s *Store) projectPermissionGranted(ctx context.Context, workspaceID, userI
 }
 
 func (s *Store) ProjectsWithPermissions(ctx context.Context, workspaceID, userID string, permissions []string) ([]*models.Project, error) {
-	projects, err := s.ProjectsByWorkspace(ctx, workspaceID)
+	for _, permission := range permissions {
+		if _, ok := PermissionDefinitionByKey(permission); !ok && !permissionKeyPattern.MatchString(permission) {
+			return []*models.Project{}, nil
+		}
+	}
+	// Use a single snapshot for the active projects and their grants. Check
+	// the global bypass once and leave holder evaluation to the same SQL
+	// function used by the single-project permission check.
+	rows, err := s.Pool.Query(ctx, `
+		WITH viewer AS MATERIALIZED (
+			SELECT $2::text <> '' AND (`+siteAdminRoleBound+` OR `+globalPermissionGranted+`) AS admin
+		)
+		SELECT `+projectSelectColumns+` FROM projects p CROSS JOIN viewer
+		WHERE p.workspace_id=$1 AND p.lifecycle_state='ACTIVE'
+		  AND (viewer.admin OR NOT EXISTS (
+		    SELECT 1 FROM unnest($4::text[]) AS requested(permission)
+		    WHERE NOT jira_has_project_permission($1,p.id,NULLIF($2,''),NULL,requested.permission)
+		  ))
+		ORDER BY p.key`, workspaceID, userID, "ADMINISTER", permissions)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	result := []*models.Project{}
-	for _, project := range projects {
-		allowed := true
-		for _, permission := range permissions {
-			granted, permissionErr := s.projectPermissionGranted(ctx, workspaceID, userID, project.ID, permission)
-			if permissionErr != nil {
-				return nil, permissionErr
-			}
-			if !granted {
-				allowed = false
-				break
-			}
+	for rows.Next() {
+		project, err := scanProject(rows)
+		if err != nil {
+			return nil, err
 		}
-		if allowed {
-			result = append(result, project)
-		}
+		result = append(result, project)
 	}
 	sort.SliceStable(result, func(i, j int) bool { return strings.ToLower(result[i].Name) < strings.ToLower(result[j].Name) })
-	return result, nil
+	return result, rows.Err()
 }
 
 // PermissionDiagnosis explains whether a person holds a project permission on
