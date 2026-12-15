@@ -4553,6 +4553,11 @@
           "groupBy": "assignee"
         },
         {
+          "type": "workload-pie",
+          "title": "Sprint estimates by assignee",
+          "jql": "project = PAY AND sprint in openSprints()"
+        },
+        {
           "type": "activity-stream",
           "title": "What just happened",
           "jql": "project = PAY ORDER BY updated DESC"
