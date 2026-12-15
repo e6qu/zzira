@@ -78,11 +78,15 @@ test('knowledge collaborator builds and edits a connected whiteboard', async ({ 
   await build.locator('[name="x"]').fill('180');
   await build.getByRole('button', { name: 'Save Build', exact: true }).click();
   await expect(page.locator('.wiki-whiteboard-object-list article').filter({ has: page.locator('input[name="title"][value="Build"]') }).locator('[name="x"]')).toHaveValue('180');
+  const controls = page.getByRole('group', { name: 'Canvas view' });
+  await controls.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(controls.getByRole('status')).toHaveText('125%');
 
   // An object is dragged where it belongs, and the move is saved as it is
   // let go: the form below the canvas reads the new place.
   const dragged = page.locator('[data-whiteboard-object]').filter({ has: page.locator('title', { hasText: 'Deploy' }) }).first();
   const before = await dragged.getAttribute('data-x');
+  await dragged.scrollIntoViewIfNeeded();
   const box = (await dragged.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
@@ -99,10 +103,31 @@ test('knowledge collaborator builds and edits a connected whiteboard', async ({ 
   const deploy = page.locator('.wiki-whiteboard-object-list article').filter({ has: page.locator('input[name="title"][value="Deploy"]') });
   await expect(deploy.locator('[name="x"]')).toHaveValue(String(after));
 
+  // Coordinates beyond the original canvas remain visible and pannable.
+  await deploy.locator('[name="x"]').fill('1800');
+  await deploy.getByRole('button', { name: 'Save Deploy', exact: true }).click();
+  await expect(page.locator('[data-whiteboard-canvas]')).toHaveAttribute('viewBox', '0 0 2040 800');
+  const pan = controls.getByRole('button', { name: 'Pan', exact: true });
+  await pan.click();
+  await expect(pan).toHaveAttribute('aria-pressed', 'true');
+  const viewport = page.getByRole('region', { name: 'Whiteboard canvas' });
+  const view = (await viewport.boundingBox())!;
+  await page.mouse.move(view.x + 200, view.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(view.x + 60, view.y + 100, { steps: 4 });
+  await page.mouse.up();
+  expect(await viewport.evaluate(node => node.scrollLeft)).toBeGreaterThan(0);
+  await pan.click();
+  await expect(dragged).toHaveAttribute('data-x', '1800');
   await checkAccessibility(page);
   await page.locator('[data-theme-toggle]').click();
   await checkAccessibility(page);
   await page.setViewportSize({ width: 320, height: 740 });
+  await controls.getByRole('button', { name: 'Fit canvas' }).click();
+  expect(await viewport.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  const fitObject = (await dragged.boundingBox())!;
+  const fitView = (await viewport.boundingBox())!;
+  expect(fitObject.x + fitObject.width).toBeLessThanOrEqual(fitView.x + fitView.width);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
 

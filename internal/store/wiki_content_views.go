@@ -19,6 +19,53 @@ type WikiContentAnalytics struct {
 	Count       int
 }
 
+type WikiHomeLink struct {
+	ID, SpaceID, Title, SpaceName, Kind string
+}
+
+// WikiRecentContent returns the reader's latest visits to content they can
+// still open. Deduplication includes the content type, because IDs can overlap.
+func (s *Store) WikiRecentContent(ctx context.Context, ws, user string) ([]WikiHomeLink, error) {
+	rows, err := s.Pool.Query(ctx, `
+		WITH latest AS (
+			SELECT content_type,content_id,max(viewed_at) AS viewed_at
+			FROM wiki_content_views
+			WHERE workspace_id=$1 AND user_id=$2 AND viewed_at >= now()-interval '30 days'
+			GROUP BY content_type,content_id
+		)
+		SELECT id, space_id, title, name, kind FROM (
+			SELECT p.id::text AS id, s.id::text AS space_id, p.title, s.name,
+			       'page' AS kind, v.viewed_at
+			FROM latest v JOIN wiki_pages p ON v.content_type='page' AND p.id=v.content_id
+			JOIN wiki_spaces s ON s.id=p.space_id
+			WHERE s.workspace_id=$1 AND s.status='current' AND p.status='current'
+			  AND `+wikiSpaceVisible+` AND `+wikiPageVisible+`
+			UNION ALL
+			SELECT b.id::text,s.id::text,b.title,s.name,'blogpost',v.viewed_at
+			FROM latest v JOIN wiki_blog_posts b ON v.content_type='blogpost' AND b.id=v.content_id
+			JOIN wiki_spaces s ON s.id=b.space_id
+			WHERE s.workspace_id=$1 AND s.status='current' AND b.status='current'
+			  AND `+wikiSpaceVisible+` AND `+wikiBlogPostVisible+`
+		) recent ORDER BY viewed_at DESC, kind, id LIMIT 8`, ws, user)
+	return wikiHomeLinks(rows, err)
+}
+
+func wikiHomeLinks(rows pgx.Rows, err error) ([]WikiHomeLink, error) {
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WikiHomeLink
+	for rows.Next() {
+		var item WikiHomeLink
+		if err := rows.Scan(&item.ID, &item.SpaceID, &item.Title, &item.SpaceName, &item.Kind); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
 // RecordWikiContentView notes that a person opened content. It is called only
 // after the content was read successfully, so a view is never recorded for
 // content the reader could not see.

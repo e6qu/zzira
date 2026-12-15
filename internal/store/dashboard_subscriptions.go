@@ -268,6 +268,16 @@ func (r *DashboardSubscriptionRunner) gadgetSummary(ctx context.Context, ws, rec
 			return []string{title}
 		}
 		return []string{fmt.Sprintf("%s: %d work items due and %d release dates in %s", title, len(results.Calendar.Issues)+results.Calendar.More, len(results.Calendar.Versions), results.Calendar.Month.Format("January 2006"))}
+	case "com.zzira:workload-pie":
+		var clock models.TimeTrackingConfiguration
+		if settings, err := r.Store.JiraSiteConfiguration(ctx, ws); err == nil {
+			clock = settings.TimeTracking
+		}
+		lines := []string{fmt.Sprintf("%s: %s (%s)", title, models.FormatJiraDuration(int64(results.Total), clock), strings.ToLower(config.WorkloadLabel()))}
+		for _, row := range results.Counts[:min(5, len(results.Counts))] {
+			lines = append(lines, "  "+row.Name+"  "+models.FormatJiraDuration(int64(row.Count), clock))
+		}
+		return lines
 	case "com.zzira:issue-statistics", "com.zzira:pie-chart", "com.zzira:heat-map":
 		parts := []string{}
 		for index, count := range results.Counts {

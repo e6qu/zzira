@@ -143,12 +143,17 @@ them through bulk move and bulk transition instead.
 
 ## In the navigator
 
-Tick the work items before opening **Edit selected** or **Transition selected**.
-The editor loads built-in and custom fields when it opens. Reporter availability
-depends on the selected items, and the transition picker shows transitions
-available to all of them. The custom fields apply to every work type in the
-project. Changing the selection closes the picker so you can reopen it with
-fresh options.
+Tick work items to reveal the action bar and selection count. Clear the
+selection from the bar. **Edit selected**, **Transition selected**, **Move
+selected** and **Run automation** load options when opened. Reporter
+availability depends on the selected items, and the transition picker shows
+transitions available to all of them. The custom fields apply to every work
+type in the project. Changing the selection closes the picker so you can
+reopen it with fresh options.
+
+The move picker offers the current project and projects where you can browse
+and create work. Changing projects updates the available work types to match
+the destination. Choosing a subtask type reveals a required parent key.
 
 Tick each field you want to update and fill in its value. ZZIRA resolves the
 field rules again when you submit. An empty value clears an optional field. The

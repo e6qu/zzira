@@ -352,7 +352,7 @@
     if (target) requestIssuePreview(path, target);
   }
 
-  function requestIssuePreview(path, target) {
+  function requestIssuePreview(path, target, onLoaded) {
     const content = target.querySelector('[data-preview-content]') || target;
     if (issuePreviewRequest) {
       issuePreviewRequest.controller.abort();
@@ -384,6 +384,7 @@
         // An earlier selection can finish reading its body after cancellation.
         if (issuePreviewRequest !== request) return;
         content.replaceChildren(card);
+        onLoaded?.(card.dataset.previewKey);
       })
       .catch(() => {
         if (issuePreviewRequest !== request) return;
@@ -409,11 +410,21 @@
       const panel = picker.querySelector('[data-bulk-panel]');
       let request;
       let loadedSelection;
-      async function load() {
+      let destination = '';
+      function syncMoveParent() {
+        const label = panel.querySelector('[data-move-parent]');
+        if (!label) return;
+        const input = label.querySelector('input');
+        const required = panel.querySelector('[data-move-type]').selectedOptions[0]?.hasAttribute('data-subtask');
+        label.hidden = !required;
+        input.disabled = !required;
+        input.required = Boolean(required);
+      }
+      async function load(restoreFocus = false) {
         request?.abort();
         request = null;
         const issues = selectedIssues();
-        const selection = issues.join(',');
+        const selection = JSON.stringify([issues, destination]);
         if (selection === loadedSelection) return;
         loadedSelection = undefined;
         panel.textContent = '';
@@ -426,11 +437,16 @@
           return;
         }
         status.textContent = 'Loading options…';
+        if (restoreFocus) {
+          status.tabIndex = -1;
+          status.focus();
+        }
         const controller = new AbortController();
         request = controller;
         const deadline = setTimeout(() => controller.abort(), 15000);
         const body = new URLSearchParams();
         issues.forEach(issue => body.append('issue', issue));
+        if (destination) body.set('destination', destination);
         try {
           const response = await fetch(picker.dataset.bulkOptions, {
             method: 'POST', body, redirect: 'error', signal: controller.signal,
@@ -438,8 +454,15 @@
           if (!response.ok) throw new Error('HTTP ' + response.status);
           const html = await response.text();
           if (request !== controller) return;
-          panel.innerHTML = html;
+          const fields = document.createElement('fieldset');
+          fields.className = 'bulk-option-fields';
+          fields.disabled = !picker.open;
+          fields.innerHTML = html;
+          const hadFocus = document.activeElement === status;
+          panel.replaceChildren(fields);
+          syncMoveParent();
           window.htmx?.process(panel);
+          if (hadFocus && picker.open) fields.querySelector('[data-move-type]')?.focus();
           loadedSelection = selection;
         } catch (_) {
           if (request !== controller) return;
@@ -448,19 +471,36 @@
           retry.type = 'button';
           retry.className = 'btn';
           retry.textContent = 'Retry';
-          retry.addEventListener('click', load);
+          retry.addEventListener('click', () => load());
           panel.append(retry);
+          if (document.activeElement === status) retry.focus();
         } finally {
           clearTimeout(deadline);
           if (request === controller) request = null;
         }
       }
-      picker.addEventListener('toggle', () => { if (picker.open) load(); });
+      picker.addEventListener('toggle', () => {
+        const fields = panel.querySelector('.bulk-option-fields');
+        if (fields) fields.disabled = !picker.open;
+        if (!picker.open) return;
+        form.querySelectorAll('[data-bulk-options][open]').forEach(other => {
+          if (other !== picker) other.open = false;
+        });
+        load();
+      });
+      panel.addEventListener('change', event => {
+        if (event.target.matches('[data-move-destination]')) {
+          destination = event.target.value;
+          load(document.activeElement === event.target);
+        }
+        if (event.target.matches('[data-move-type]')) syncMoveParent();
+      });
       form.addEventListener('change', event => {
         if (!event.target.matches('[data-bulk-issue], [data-bulk-select-all]')) return;
         request?.abort();
         request = null;
         loadedSelection = undefined;
+        destination = '';
         panel.textContent = '';
         picker.open = false;
       });
@@ -480,19 +520,33 @@
     const bulkForm = document.querySelector('[data-bulk-delete-form]');
     const selectAll = document.querySelector('[data-bulk-select-all]');
     const bulkIssues = Array.from(document.querySelectorAll('[data-bulk-issue]'));
-    if (selectAll) {
-      selectAll.addEventListener('change', () => {
-        bulkIssues.forEach((input) => { input.checked = selectAll.checked; });
+    const bulkSelection = bulkForm?.querySelector('[data-bulk-selection]');
+    if (bulkSelection && selectAll) {
+      const count = bulkSelection.querySelector('[data-bulk-count]');
+      const selectedIssues = () => bulkIssues.filter(input => input.checked).map(input => input.value);
+      function updateBulkSelection() {
+        const total = selectedIssues().length;
+        selectAll.checked = total === bulkIssues.length;
+        selectAll.indeterminate = total > 0 && !selectAll.checked;
+        count.textContent = `${total} selected`;
+        bulkSelection.hidden = total === 0;
+      }
+      initBulkOptions(bulkForm, selectedIssues);
+      bulkForm.addEventListener('change', event => {
+        if (event.target === selectAll) {
+          bulkIssues.forEach(input => { input.checked = selectAll.checked; });
+        }
+        if (event.target === selectAll || event.target.matches('[data-bulk-issue]')) updateBulkSelection();
       });
-      bulkIssues.forEach((input) => input.addEventListener('change', () => {
-        selectAll.checked = bulkIssues.length > 0 && bulkIssues.every((candidate) => candidate.checked);
-        selectAll.indeterminate = bulkIssues.some((candidate) => candidate.checked) && !selectAll.checked;
-      }));
-    }
-    if (bulkForm) {
-      initBulkOptions(bulkForm, () => bulkIssues.filter(input => input.checked).map(input => input.value));
+      bulkSelection.querySelector('[data-bulk-clear]').addEventListener('click', () => {
+        selectAll.checked = false;
+        selectAll.dispatchEvent(new Event('change', { bubbles: true }));
+        selectAll.focus();
+      });
+      updateBulkSelection();
+      window.addEventListener('pageshow', updateBulkSelection);
       bulkForm.addEventListener('submit', event => {
-        if (bulkIssues.some(input => input.checked)) return;
+        if (selectedIssues().length) return;
         event.preventDefault();
         announce('Select at least one work item.', 4000);
         bulkIssues[0]?.focus();
@@ -513,10 +567,15 @@
       if (scroll) row.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       if (!loadPreview) return;
       const path = row.getAttribute('data-preview-url');
-      if (path && preview) requestIssuePreview(path, preview);
+      if (path && preview) requestIssuePreview(path, preview, key => {
+        const url = new URL(window.location.href);
+        url.searchParams.set('selected', key);
+        window.history.replaceState(window.history.state, '', url);
+      });
     }
 
-    selectRow(selectedIndex, false);
+    const initialPreview = preview?.querySelector('[data-preview-key]')?.dataset.previewKey;
+    selectRow(rows.findIndex(row => row.dataset.key === initialPreview), false);
     const narrow = window.matchMedia('(max-width: 960px)');
     const returnButton = preview?.querySelector('[data-preview-return]');
     if (returnButton && rows.length) {

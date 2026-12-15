@@ -17,6 +17,8 @@ type wikiWhiteboardPageData struct {
 	Connectors []models.WikiWhiteboardConnector
 	CanEdit    bool
 
+	BaseCanvasWidth, CanvasWidth, CanvasHeight, MaxCoordinate int
+
 	ClassificationLevels    []models.DataClassificationLevel
 	ClassificationNames     map[string]string
 	PublishedClassification map[string]bool
@@ -53,7 +55,17 @@ func (h *Handler) WikiWhiteboardPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Could not load classification levels.", 500)
 		return
 	}
-	h.writeWorkspacePage(w, r, "page_wiki_whiteboard", user, ws, wikiWhiteboardPageData{Space: space, Whiteboard: whiteboard, Objects: data.Objects, Connectors: data.Connectors, CanEdit: canEdit, CanRestore: canRestore, ClassificationLevels: classLevels, ClassificationNames: classNames, PublishedClassification: classPublished}, "wiki", "")
+	view := wikiWhiteboardPageData{
+		Space: space, Whiteboard: whiteboard, Objects: data.Objects, Connectors: data.Connectors,
+		CanEdit: canEdit, CanRestore: canRestore, BaseCanvasWidth: 1400, CanvasHeight: 800, MaxCoordinate: models.WikiWhiteboardMaxCoordinate,
+		ClassificationLevels: classLevels, ClassificationNames: classNames, PublishedClassification: classPublished,
+	}
+	view.CanvasWidth = view.BaseCanvasWidth
+	for _, object := range view.Objects {
+		view.CanvasWidth = max(view.CanvasWidth, object.X+object.Width)
+		view.CanvasHeight = max(view.CanvasHeight, object.Y+object.Height)
+	}
+	h.writeWorkspacePage(w, r, "page_wiki_whiteboard", user, ws, view, "wiki", "")
 }
 
 func (h *Handler) WikiWhiteboardObjectSave(w http.ResponseWriter, r *http.Request) {

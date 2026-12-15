@@ -3,12 +3,105 @@
   // saved the moment it is let go. Focus an object to move it with arrow
   // keys, or use the coordinate form below the canvas.
   const canvas = document.querySelector('[data-whiteboard-canvas]');
-  if (!canvas || !window.PointerEvent) return;
+  if (!canvas) return;
+  const viewport = canvas.closest('.wiki-whiteboard-viewport');
+  const viewControls = document.querySelector('[data-whiteboard-controls]');
+  const zoomLabel = viewControls.querySelector('[data-whiteboard-zoom]');
+  const panButton = viewControls.querySelector('[data-whiteboard-pan]');
+  const { width, height } = canvas.viewBox.baseVal;
+  const baseCanvasWidth = Number(canvas.dataset.baseWidth);
+  const maxCoordinate = Number(canvas.dataset.maxCoordinate);
+  let zoom = 1;
+  let fit = false;
+  let dragging = null;
+  let panEnabled = false;
+  let panning = null;
+  const normalWidth = () => Math.max(700, viewport.clientWidth) * width / baseCanvasWidth;
+
+  function drawView() {
+    const baseWidth = normalWidth();
+    const factor = fit ? Math.min(1, viewport.clientWidth / baseWidth, window.innerHeight * 0.63 * width / height / baseWidth) : zoom;
+    canvas.style.minWidth = '0';
+    canvas.style.width = `${baseWidth * factor}px`;
+    zoomLabel.textContent = `${Math.round(factor * 100)}%`;
+    viewControls.querySelector('[data-zoom="out"]').disabled = factor <= 0.25;
+    viewControls.querySelector('[data-zoom="in"]').disabled = factor >= 3;
+  }
+
+  function changeView(action) {
+    if (dragging || panning) return;
+    const before = canvas.getBoundingClientRect();
+    const middleX = viewport.clientWidth / 2;
+    const middleY = viewport.clientHeight / 2;
+    const anchorX = (viewport.scrollLeft + middleX) / before.width;
+    const anchorY = (viewport.scrollTop + middleY) / before.height;
+    const shown = before.width / normalWidth();
+    fit = action === 'fit';
+    zoom = action === 'reset' ? 1 : Math.max(0.25, Math.min(3, Math.round(shown * 4 + (action === 'in' ? 1 : -1)) / 4));
+    drawView();
+    const after = canvas.getBoundingClientRect();
+    viewport.scrollLeft = fit || action === 'reset' ? 0 : anchorX * after.width - middleX;
+    viewport.scrollTop = fit || action === 'reset' ? 0 : anchorY * after.height - middleY;
+  }
+
+  viewControls.hidden = false;
+  drawView();
+  viewControls.addEventListener('click', event => {
+    const action = event.target.closest('[data-zoom]')?.dataset.zoom;
+    if (action) changeView(action);
+  });
+  panButton.addEventListener('click', () => {
+    panEnabled = !panEnabled;
+    panButton.setAttribute('aria-pressed', String(panEnabled));
+    viewport.classList.toggle('wiki-whiteboard-pan', panEnabled);
+  });
+  viewport.addEventListener('pointerdown', event => {
+    if (!panEnabled || panning || !event.isPrimary || event.button !== 0 || !canvas.contains(event.target)) return;
+    panning = {
+      pointerId: event.pointerId,
+      x: event.clientX + viewport.scrollLeft,
+      y: event.clientY + viewport.scrollTop,
+    };
+    viewport.setPointerCapture(event.pointerId);
+    viewport.classList.add('wiki-whiteboard-panning');
+    viewport.focus({ preventScroll: true });
+    event.preventDefault();
+  });
+  viewport.addEventListener('pointermove', event => {
+    if (event.pointerId !== panning?.pointerId) return;
+    viewport.scrollLeft = panning.x - event.clientX;
+    viewport.scrollTop = panning.y - event.clientY;
+  });
+  viewport.addEventListener('lostpointercapture', event => {
+    if (event.pointerId !== panning?.pointerId) return;
+    panning = null;
+    viewport.classList.remove('wiki-whiteboard-panning');
+  });
+  viewport.addEventListener('keydown', event => {
+    if (event.ctrlKey || event.metaKey) {
+      const action = event.shiftKey && event.code === 'Digit1' ? 'fit'
+        : { '+': 'in', '=': 'in', '-': 'out', '0': 'reset' }[event.key];
+      if (action) {
+        event.preventDefault();
+        changeView(action);
+      }
+    }
+  });
+  const resize = new ResizeObserver(drawView);
+  resize.observe(viewport);
+  window.addEventListener('resize', drawView);
+  if (!canvas.dataset.save || !window.PointerEvent) return;
+
   const status = document.querySelector('[data-whiteboard-status]');
   const say = message => { if (status) status.textContent = message; };
-  const width = 1400;
-  const height = 800;
   let saving = false;
+  const edges = new Map();
+  canvas.querySelectorAll('line[data-from][data-to]').forEach(line => {
+    for (const [object, end] of [[line.dataset.from, '1'], [line.dataset.to, '2']]) {
+      if (!edges.has(object)) edges.set(object, []);
+      edges.get(object).push({ line, end });
+    }
+  });
 
   // canvasPoint reads where a pointer is in the canvas's own coordinates,
   // whatever size the viewport draws it at.
@@ -28,13 +121,9 @@
       child.setAttribute('y', String(y));
     }
     // A connector drawn to this object follows it while it moves.
-    for (const line of canvas.querySelectorAll(`[data-from="${CSS.escape(group.dataset.whiteboardObject)}"]`)) {
-      line.setAttribute('x1', String(x + Number(group.dataset.width) / 2));
-      line.setAttribute('y1', String(y + Number(group.dataset.height) / 2));
-    }
-    for (const line of canvas.querySelectorAll(`[data-to="${CSS.escape(group.dataset.whiteboardObject)}"]`)) {
-      line.setAttribute('x2', String(x + Number(group.dataset.width) / 2));
-      line.setAttribute('y2', String(y + Number(group.dataset.height) / 2));
+    for (const { line, end } of edges.get(group.dataset.whiteboardObject) || []) {
+      line.setAttribute('x' + end, String(x + Number(group.dataset.width) / 2));
+      line.setAttribute('y' + end, String(y + Number(group.dataset.height) / 2));
     }
   };
 
@@ -89,9 +178,8 @@
     }
   };
 
-  let dragging = null;
   canvas.addEventListener('pointerdown', event => {
-    if (event.button !== 0 || !event.isPrimary || dragging) return;
+    if (event.button !== 0 || !event.isPrimary || dragging || panEnabled) return;
     const group = event.target.closest('[data-whiteboard-object]');
     if (!group) return;
     // A second drag could otherwise race the save and its rollback.
@@ -115,8 +203,8 @@
     const point = canvasPoint(event);
     const objectWidth = Number(dragging.group.dataset.width);
     const objectHeight = Number(dragging.group.dataset.height);
-    const x = Math.round(Math.min(Math.max(point.x - dragging.offsetX, 0), Math.max(0, width - objectWidth)));
-    const y = Math.round(Math.min(Math.max(point.y - dragging.offsetY, 0), Math.max(0, height - objectHeight)));
+    const x = Math.round(Math.min(Math.max(point.x - dragging.offsetX, 0), maxCoordinate, width - objectWidth));
+    const y = Math.round(Math.min(Math.max(point.y - dragging.offsetY, 0), maxCoordinate, height - objectHeight));
     place(dragging.group, x, y);
   });
 
@@ -154,10 +242,8 @@
     if (saving || dragging) return;
     const from = { x: Number(group.dataset.x), y: Number(group.dataset.y) };
     const step = event.shiftKey ? 10 : 1;
-    // Objects entered through coordinates can extend beyond the viewport.
-    // Keep their position and let inward nudges move them back gradually.
-    const x = Math.min(Math.max(from.x + direction[0] * step, 0), Math.max(from.x, width - Number(group.dataset.width)));
-    const y = Math.min(Math.max(from.y + direction[1] * step, 0), Math.max(from.y, height - Number(group.dataset.height)));
+    const x = Math.min(Math.max(from.x + direction[0] * step, 0), maxCoordinate, width - Number(group.dataset.width));
+    const y = Math.min(Math.max(from.y + direction[1] * step, 0), maxCoordinate, height - Number(group.dataset.height));
     if (x === from.x && y === from.y) return;
     place(group, x, y);
     if (!(await save(group))) place(group, from.x, from.y);

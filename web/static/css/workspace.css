@@ -241,7 +241,7 @@ body.nav-collapsed .project-switcher-panel a { padding-inline: 9px; }
 .list-toolbar { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; }.list-toolbar>div { display: flex; align-items: baseline; gap: 10px; }
 .view-mode { display: flex; align-items: center; gap: 6px; color: var(--ds-text-subtle); font-size: 12px; font-weight: 650; }.view-mode svg { width: 16px; height: 16px; }
 .navigator-view-tools { position: relative; align-items: center!important; flex-wrap:wrap; min-width:0; }.bulk-notification input,.issue-list input[type="checkbox"] { flex:none; width:24px; height:24px; margin:0; }.column-picker { position: relative; }.column-picker summary { list-style: none; cursor: pointer; }.column-picker summary::-webkit-details-marker { display: none; }.column-picker:not([open]) fieldset { display: none; }.column-picker fieldset { position: absolute; z-index: 12; top: calc(100% + 6px); right: 0; display: grid; gap: 7px; min-width: 180px; margin: 0; padding: 12px; border: 1px solid var(--ds-border); border-radius: 8px; background: var(--ds-surface); box-shadow: 0 12px 30px var(--ds-shadow); }.column-picker legend { padding: 0 4px; font-size: 11px; font-weight: 750; }.column-picker label { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 12px; white-space: nowrap; }.column-picker input { width: 24px; height: 24px; margin: 0; }
-.navigator-workbench { display: grid; grid-template-columns: minmax(600px,1.6fr) minmax(300px,.75fr); min-height: 480px; border: 1px solid var(--ds-border); border-radius: 10px; background: var(--ds-surface); overflow: hidden; }
+.navigator-workbench { display: grid; grid-template-columns: minmax(0,1.6fr) minmax(280px,.75fr); min-height: 480px; border: 1px solid var(--ds-border); border-radius: 10px; background: var(--ds-surface); overflow: hidden; }
 .issue-table-wrap { overflow: auto; border: 0; border-radius: 0; background: var(--ds-surface); }
 .issue-list { min-width: 790px; border-collapse: separate; border-spacing: 0; }.issue-list th { position: sticky; z-index: 2; top: 0; height: 38px; padding: 8px 12px; border-bottom: 1px solid var(--ds-border); color: var(--ds-text-subtle); background: var(--ds-surface-raised); font-size: 10px; letter-spacing: .055em; text-align: left; text-transform: uppercase; }.issue-list th a { display: inline-flex; color: inherit; text-decoration: none; }.issue-list th[aria-sort] a::after { margin-left: 5px; content: "↕"; }.issue-list th[aria-sort="ascending"] a::after { content: "↑"; }.issue-list th[aria-sort="descending"] a::after { content: "↓"; }
 .issue-list td { height: 48px; padding: 8px 12px; border-bottom: 1px solid var(--ds-border); }.issue-list tr:last-child td { border-bottom: 0; }.issue-list tbody tr:hover,.issue-list tbody tr[data-selected="true"] { background: var(--ds-primary-soft); }.issue-list tbody tr[data-selected="true"] td:first-child { box-shadow: inset 3px 0 0 var(--ds-primary); }
@@ -975,3 +975,32 @@ label[for="wiki-subtype"] { display: flex; align-items: center; gap: 8px; }
 /* The required marker sits beside its label rather than inside it, so a
    field's accessible name stays the field's name. */
 .required-marker{margin-left:4px;color:var(--ds-danger);font-weight:700}
+
+.wiki-home-activity { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.wiki-home-activity .surface-card { min-width: 0; }
+.wiki-home-links { display: grid; gap: 2px; padding: 0; margin: 0; list-style: none; }
+.wiki-home-links li+li { border-top: 1px solid var(--ds-border); }
+.wiki-home-links li { display: grid; gap: 2px; padding: 7px 5px; }
+.wiki-home-links a { min-height: 24px; align-content: center; overflow-wrap: anywhere; text-decoration: none; }
+.wiki-home-links a:hover strong { text-decoration: underline; }
+.wiki-home-links small { color: var(--ds-text-subtle); }
+.whiteboard-view-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-block: 10px; }
+.whiteboard-view-controls .btn { min-height: 34px; }
+.whiteboard-view-controls .btn[aria-pressed="true"] { border-color: var(--ds-accent); color: var(--ds-accent); }
+.whiteboard-view-controls [data-whiteboard-zoom] { min-width: 5ch; text-align: center; font: 600 12px var(--utility-font); }
+.wiki-whiteboard-viewport { max-height: 65vh; }
+.wiki-whiteboard-pan svg { cursor: grab; touch-action: none; user-select: none; }
+.wiki-whiteboard-pan [data-whiteboard-canvas] .wiki-canvas-object { cursor: inherit; }
+.wiki-whiteboard-panning svg { cursor: grabbing; }
+@media (max-width: 600px) {
+  .wiki-home-activity { grid-template-columns: 1fr; gap: 8px; }
+}
+
+.bulk-selection { position: relative; display: grid; gap: 8px; padding: 10px 12px; margin-bottom: 10px; border: 1px solid var(--ds-border); border-inline-start: 4px solid var(--ds-accent); border-radius: var(--ds-radius); background: var(--ds-surface); }
+.bulk-selection-state, .bulk-selection-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.bulk-selection-state { justify-content: space-between; }
+.bulk-selection .bulk-move-picker { position: static; }
+.bulk-selection .bulk-move-picker>div { inset: calc(100% - 4px) auto auto 12px; width: min(440px, calc(100% - 24px)); max-height: 55vh; overflow-y: auto; }
+.bulk-selection .bulk-notification { margin-inline-start: 6px; }
+
+.bulk-option-fields { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }

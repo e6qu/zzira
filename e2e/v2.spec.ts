@@ -58,6 +58,8 @@ test('V2: navigator filters, sorts, previews, and remembers visible columns', as
   await expect(page.locator('th[data-column="updated"]')).toBeHidden();
   await page.reload();
   await expect(page.locator('th[data-column="updated"]')).toBeHidden();
+  await expect(page.locator('.issue-preview-card')).toHaveAttribute('data-preview-key', keys[1]!);
+  expect(new URL(page.url()).searchParams.get('selected')).toBe(keys[1]);
 
   await page.getByRole('link', { name: 'JQL', exact: true }).click();
   await page.getByRole('columnheader', { name: 'Summary' }).getByRole('link').click();
@@ -100,25 +102,64 @@ test('V2: administrator bulk-deletes navigator selections and follows task progr
 });
 
 test('V2: administrator submits a bulk move from the navigator', async ({ page, request }) => {
-  const marker = `bulk-move-${Date.now()}`;
+  const stamp = Date.now();
+  const marker = `bulk-move-${stamp}`;
+  const headers = { Authorization: apiAuthHeader() };
   const created = await request.post('/rest/api/3/issue', {
-    headers: { Authorization: apiAuthHeader() },
+    headers,
     data: { fields: { project: { key: 'ZZ' }, summary: marker, issuetype: { name: 'Task' } } },
   });
   expect(created.status()).toBe(201);
-  const key = (await created.json()).key;
+  const { key, id } = await created.json();
+  const issue = await (await request.get(`/rest/api/3/issue/${key}`, { headers })).json();
+  const me = await (await request.get('/rest/api/3/myself', { headers })).json();
+  const destinationKey = `MOVE${String(stamp).slice(-6)}`;
+  const destination = await request.post('/rest/api/3/project', { headers, data: {
+    key: destinationKey, name: `Bulk move ${stamp}`, projectTypeKey: 'software',
+    leadAccountId: me.accountId, assigneeType: 'PROJECT_LEAD',
+  } });
+  expect(destination.status()).toBe(201);
+  const taskType = String(issue.fields.issuetype.id);
+  const scheme = await request.post('/rest/api/3/issuetypescheme', { headers, data: {
+    name: `Tasks only ${stamp}`, defaultIssueTypeId: taskType, issueTypeIds: [taskType],
+  } });
+  expect(scheme.status()).toBe(201);
+  const association = await request.put('/rest/api/3/issuetypescheme/project', { headers, data: {
+    projectId: String((await destination.json()).id), issueTypeSchemeId: String((await scheme.json()).issueTypeSchemeId),
+  } });
+  expect(association.status()).toBe(204);
 
   await login(page);
   await page.goto(`/issues/ZZ?mode=basic&text=${encodeURIComponent(marker)}`);
+  const actions = page.getByRole('region', { name: 'Bulk actions' });
+  await expect(actions).toBeHidden();
+  await page.locator('[data-bulk-issue]').check();
+  await expect(actions.getByRole('status')).toHaveText('1 selected');
+  await actions.getByRole('button', { name: 'Clear selection' }).click();
+  await expect(actions).toBeHidden();
+  await expect(page.locator('[data-bulk-select-all]')).toBeFocused();
   await page.locator('[data-bulk-issue]').check();
   await page.getByText('Move selected', { exact: true }).click();
-  await page.locator('.bulk-move-picker select[name="issueType"]').selectOption({ label: 'Task' });
+  const workType = page.getByRole('combobox', { name: 'Work type', exact: true });
+  const parent = page.getByLabel('Parent key', { exact: true });
+  const subtask = workType.locator('option[data-subtask]').first();
+  await expect(subtask).toBeAttached();
+  await workType.selectOption((await subtask.getAttribute('value'))!);
+  await expect(parent).toBeVisible();
+  await expect(parent).toHaveAttribute('required', '');
+  const project = page.getByRole('combobox', { name: 'Destination project', exact: true });
+  await project.focus();
+  await project.selectOption(destinationKey);
+  await expect(workType).toBeFocused();
+  await expect(workType.locator('option')).toHaveText(['Task']);
+  await expect(parent).toBeHidden();
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Start move' }).click();
   await expect(page).toHaveURL(/\/issues\/ZZ\/bulk\/\d+$/);
   await expect(page.locator('.page-header .lozenge')).toHaveText('COMPLETE', { timeout: 20_000 });
-  await page.goto(`/browse/${key}`);
-  await expect(page.locator('.issue-title-block .eyebrow')).toContainText('Task');
+  const moved = await request.get(`/rest/api/3/issue/${id}`, { headers });
+  expect(moved.status()).toBe(200);
+  expect((await moved.json()).key).toMatch(new RegExp(`^${destinationKey}-`));
 });
 
 test('V2: administrator discovers and runs a common bulk transition', async ({ page, request }) => {

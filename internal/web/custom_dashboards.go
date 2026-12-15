@@ -18,8 +18,8 @@ import (
 )
 
 type dashboardSlice struct {
-	Name, Color string
-	Count       int
+	Name, Color, Duration string
+	Count                 int
 	// Weight sizes a heat map value from 1 to 5 by its count.
 	Weight       int
 	Percent      float64
@@ -35,13 +35,15 @@ type dashboardTile struct {
 	DashboardID string
 	Writable    bool
 	// Activity and Calendar are the activity stream and calendar for people.
-	Activity []activityView
-	Calendar *calendarView
-	Bubbles  *bubbleView
-	Results  store.GadgetResults
-	Slices   []dashboardSlice
-	Report   *gadgetReport
-	Error    string
+	Activity      []activityView
+	Calendar      *calendarView
+	Bubbles       *bubbleView
+	Results       store.GadgetResults
+	Slices        []dashboardSlice
+	Report        *gadgetReport
+	WorkloadTotal string
+	WorkloadRows  []dashboardSlice
+	Error         string
 }
 type customDashboardsData struct {
 	Dashboards                        []*models.Dashboard
@@ -58,6 +60,7 @@ type customDashboardsData struct {
 	ReportWindows                     []int
 	Catalog                           []models.GadgetDefinition
 	Groupings, TimeSinceFields        []models.GadgetGrouping
+	WorkloadMeasures                  []models.GadgetGrouping
 	Columns                           [][]dashboardTile
 	ColumnOptions                     []int
 	Editing, Adding, Owner, AppGadget bool
@@ -185,6 +188,7 @@ func (h *Handler) CustomDashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := customDashboardsData{Dashboard: d, Details: store.DashboardDetails{Name: d.Name, Description: d.Description, SharePermissions: d.SharePermissions, EditPermissions: d.EditPermissions}, Owner: d.OwnerID == user.ID, Editing: r.URL.Query().Get("edit") == "1", Adding: r.URL.Query().Get("add") == "1", Catalog: models.GadgetCatalog(), Groupings: models.GadgetGroupings, TimeSinceFields: models.TimeSinceFields}
+	data.WorkloadMeasures = models.WorkloadMeasures
 	appGadgets, err := h.Store.AppModulesByLocation(r.Context(), ws, "jira.dashboard")
 	if err != nil {
 		http.Error(w, "Could not load app gadgets.", 500)
@@ -429,6 +433,7 @@ func gadgetConfigForm(r *http.Request) (models.GadgetConfig, error) {
 		JQL: r.PostFormValue("jql"), FilterID: r.PostFormValue("filterId"), GroupBy: r.PostFormValue("groupBy"), YGroupBy: r.PostFormValue("yGroupBy"),
 		ProjectKey: strings.TrimSpace(r.PostFormValue("projectKey")), BoardID: strings.TrimSpace(r.PostFormValue("boardId")),
 		Cumulative: r.PostFormValue("cumulative") == "true", DateField: r.PostFormValue("dateField"), BubbleAxis: r.PostFormValue("bubbleAxis"),
+		WorkloadMeasure: r.PostFormValue("workloadMeasure"),
 	}
 	for field, target := range map[string]*int{"limit": &c.Limit, "days": &c.Days} {
 		if value := r.PostFormValue(field); value != "" {
@@ -601,7 +606,9 @@ func (h *Handler) appConditionFacts(r *http.Request, workspaceID, userID string)
 // dashboardTiles loads what each gadget shows for someone: an app gadget's
 // module, or a native gadget's results, chart slices or report.
 func (h *Handler) dashboardTiles(r *http.Request, ws, userID, id string, gadgets []models.DashboardGadget, writable bool) []dashboardTile {
-	colors := []string{"#1769e0", "#6658d3", "#168568", "#c26914", "#be4565", "#577081"}
+	colors := []string{"#1769e0", "#6658d3", "#168568", "#c26914", "#be4565", "#577081", "#128396", "#a14ca4"}
+	var clock models.TimeTrackingConfiguration
+	clockLoaded := false
 	tiles := make([]dashboardTile, 0, len(gadgets))
 	var err error
 	for _, g := range gadgets {
@@ -629,12 +636,52 @@ func (h *Handler) dashboardTiles(r *http.Request, ws, userID, id string, gadgets
 				tile.Activity = newActivityViews(tile.Results.Activity, h.siteLook(r, ws).DateComplete)
 			} else {
 				offset, largest := 0.0, 1
-				for _, c := range tile.Results.Counts {
+				total := tile.Results.Total
+				counts := tile.Results.Counts
+				if g.ModuleKey == "com.zzira:pie-chart" && tile.Results.Config.GroupBy == "labels" {
+					total = 0
+					for _, count := range counts {
+						total += count.Count
+					}
+				}
+				collapse := false
+				const visibleSlices = 7
+				const otherColor = "#768293"
+				if g.WorkloadGadget() && total > 0 {
+					if !clockLoaded {
+						if config, err := h.Store.JiraSiteConfiguration(r.Context(), ws); err == nil {
+							clock = config.TimeTracking
+						}
+						clockLoaded = true
+					}
+					tile.WorkloadTotal = models.FormatJiraDuration(int64(total), clock)
+					collapse = len(counts) > visibleSlices+1
+					other := store.GadgetCount{}
+					for i, count := range counts {
+						color := colors[i%len(colors)]
+						if collapse && i >= visibleSlices {
+							color = otherColor
+							other.Count += count.Count
+						}
+						tile.WorkloadRows = append(tile.WorkloadRows, dashboardSlice{
+							Name: count.Name, Duration: models.FormatJiraDuration(int64(count.Count), clock),
+							Color: color, Percent: float64(count.Count) * 100 / float64(total),
+						})
+					}
+					if collapse {
+						counts = append(append([]store.GadgetCount{}, counts[:visibleSlices]...), other)
+					}
+				}
+				for _, c := range counts {
 					largest = max(largest, c.Count)
 				}
-				for i, c := range tile.Results.Counts {
-					percent := float64(c.Count) * 100 / float64(tile.Results.Total)
-					tile.Slices = append(tile.Slices, dashboardSlice{Name: c.Name, Count: c.Count, Weight: 1 + 4*c.Count/largest, Color: colors[i%len(colors)], Percent: percent, Dash: fmt.Sprintf("%.4f %.4f", percent, 100-percent), Offset: fmt.Sprintf("%.4f", -offset)})
+				for i, c := range counts {
+					percent := float64(c.Count) * 100 / float64(total)
+					slice := dashboardSlice{Name: c.Name, Count: c.Count, Weight: 1 + 4*c.Count/largest, Color: colors[i%len(colors)], Percent: percent, Dash: fmt.Sprintf("%.4f %.4f", percent, 100-percent), Offset: fmt.Sprintf("%.4f", -offset)}
+					if collapse && i == visibleSlices {
+						slice.Color = otherColor
+					}
+					tile.Slices = append(tile.Slices, slice)
 					offset += percent
 				}
 			}
