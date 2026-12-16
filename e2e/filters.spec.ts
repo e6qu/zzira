@@ -70,6 +70,7 @@ test('saved filter owner manages access, columns, favorites, and ownership', asy
   // A schedule of the owner's own, read in the zone they name.
   card = page.locator(`#filter-${filterID}`);
   await card.getByText('Email results', { exact: true }).click();
+  await card.getByText('Advanced schedule', { exact: true }).click();
   await card.locator(`#filter-cron-${filterID}`).fill('0 0 9 ? * MON-FRI');
   await card.locator(`#filter-zone-${filterID}`).fill('Europe/Bucharest');
   await card.getByRole('button', { name: 'Schedule email' }).click();
@@ -128,13 +129,18 @@ test('a viewer subscribes to a filter, and an administrator subscribes a group',
   let card = ana.locator(`#filter-${filterID}`);
   await expect(card).toContainText(name);
   await card.getByText('Email results', { exact: true }).click();
-  await card.locator(`#filter-schedule-${filterID}`).selectOption('0 8 * * *');
+  const recipients = card.getByRole('group', { name: 'Recipients' });
+  await expect(recipients.getByRole('checkbox', { name: /Ana/ })).toBeChecked();
+  await expect(recipients.locator('input:checked')).toHaveCount(1);
+  await card.getByLabel('Delivery', { exact: true }).selectOption('weekdays');
+  await card.getByLabel('Delivery time').fill('09:25');
+  await card.getByLabel('Time zone').fill('Europe/Bucharest');
   await card.getByRole('button', { name: 'Schedule email' }).click();
   await expect(ana.getByRole('status')).toContainText('Filter email scheduled.');
   // A subscriber who owns nothing can still stop their own email.
   card = ana.locator(`#filter-${filterID}`);
   await card.getByText('Email results', { exact: true }).click();
-  await expect(card).toContainText('Every day at 08:00 in UTC');
+  await expect(card).toContainText('Every weekday at 09:25 in Europe/Bucharest');
   // A group is a site administrator's to subscribe, so the viewer is not
   // offered one.
   await expect(card.locator(`#filter-group-${filterID}`)).toHaveCount(0);
@@ -153,14 +159,15 @@ test('a viewer subscribes to a filter, and an administrator subscribes a group',
   await page.goto('/filters');
   card = page.locator(`#filter-${filterID}`);
   await card.getByText('Email results', { exact: true }).click();
-  await card.locator(`#filter-schedule-${filterID}`).selectOption('0 8 * * *');
+  await card.getByLabel('Delivery', { exact: true }).selectOption('monthly');
+  await card.getByLabel('Delivery time').fill('10:30');
   await card.locator(`#filter-group-${filterID}`).selectOption({ label: groupName });
   await card.getByLabel('Email even when nothing matches').check();
   await card.getByRole('button', { name: 'Schedule email' }).click();
   await expect(page.getByRole('status')).toContainText('Filter email scheduled.');
   card = page.locator(`#filter-${filterID}`);
   await card.getByText('Email results', { exact: true }).click();
-  await expect(card).toContainText('Every day at 08:00 in UTC');
+  await expect(card).toContainText('First day of every month at 10:30 in UTC');
 
   await card.getByRole('button', { name: 'Remove schedule' }).click();
   await expect(page.getByRole('status')).toContainText('Filter email schedule removed.');

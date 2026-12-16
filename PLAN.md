@@ -118,8 +118,9 @@ Owning reference: [RELEASES.md](docs/RELEASES.md).
   values use format version `1`. Change history belongs to the changelog.
 - Extend JQL value validation to projects, components, versions, users and custom
   field options ([JQL.md](docs/JQL.md#gaps)).
-- Filters: a richer subscription schedule builder than two presets and a cron
-  expression.
+- Filters: custom combinations of weekdays and other days of the month in the
+  subscription builder are available through advanced cron
+  ([FILTERS.md](docs/FILTERS.md#gaps)).
 
 ## 6. Enterprise identity
 
@@ -189,8 +190,9 @@ Owning reference: [SERVICE_MANAGEMENT.md](docs/SERVICE_MANAGEMENT.md#assets-api)
 ## 10. Confluence
 
 **Content.**
-- Blog posts: version restore and delete, historical macro reads, content states,
-  relations.
+- Blog posts: version restore over REST and version deletion, historical macro
+  reads, content states, relations. The browser can read and restore historical
+  versions ([CONTENT_DRAFTS.md](docs/CONTENT_DRAFTS.md#blog-post-reads)).
 - Macro execution beyond the ones the site draws (panels, `status`, `code`,
   `toc` and page layouts): `expand`, `include`, `excerpt`, `children`,
   `jira`, charts and the rest; conversion context parameters.

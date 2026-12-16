@@ -269,6 +269,7 @@ test('a site administrator sees every filter email and stops one', async ({ page
   await page.goto('/filters');
   let card = page.locator(`#filter-${filterID}`);
   await card.getByText('Email results', { exact: true }).click();
+  await card.getByText('Advanced schedule', { exact: true }).click();
   await card.locator(`#filter-cron-${filterID}`).fill('0 0 9 ? * MON-FRI');
   await card.locator(`#filter-zone-${filterID}`).fill('Europe/Bucharest');
   await card.getByRole('button', { name: 'Schedule email' }).click();

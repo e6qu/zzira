@@ -70,19 +70,30 @@ h1, h2, h3 { font-family: var(--display); }
 .comparison th:first-child { width: 15%; }
 .comparison td { width: 28%; }
 .references { font-size: .88rem; }
-.tour { width: min(1510px, calc(100% - 40px)); margin: 0 auto; padding: 22px 0; }
-.tour-intro, .tour-controls { display: flex; justify-content: space-between; align-items: end; gap: 16px; }
-.tour h1 { margin: 0; font-size: clamp(1.8rem, 4vw, 2.9rem); letter-spacing: -.05em; }
-.tour p { margin: 7px 0 0; color: var(--muted); line-height: 1.5; }
-.tour label { display: grid; gap: 6px; font-size: .84rem; font-weight: 650; }
-.tour-controls { align-items: center; margin: 14px 0; }
-.tour-controls p { margin: 0; }
-.tour-controls div { display: flex; gap: 6px; }
-.tour button, .tour select { min-height: 36px; padding: 7px 10px; border-radius: 5px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; }
-.tour button { cursor: pointer; font-size: .87rem; }
-.tour button:hover:enabled { color: var(--blue); border-color: var(--blue); }
-.tour button:disabled { color: var(--muted); background: var(--page); cursor: default; }
-.tour iframe { display: block; width: 100%; height: max(580px, calc(100dvh - 220px)); background: var(--surface); border: 1px solid #aebbd2; border-radius: 8px; }
+.demo-page { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); height: 100dvh; }
+.tour-bar { display: flex; align-items: center; gap: 10px; padding: 4px 10px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.tour-home { display: grid; flex: none; place-items: center; width: 34px; min-height: 36px; }
+.tour-bar h1 { margin: 0; font-size: 15px; white-space: nowrap; }
+.tour-controls { display: flex; align-items: center; gap: 4px; min-width: 0; margin-inline: auto; }
+.tour-bar button, .tour-bar select { min-height: 36px; border-radius: 5px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; }
+.tour-bar button { flex: none; min-width: 32px; padding: 0 5px; font-size: 1.15rem; line-height: 1; cursor: pointer; }
+.tour-bar select { min-width: 0; max-width: 100%; padding-inline: 8px; font-size: .875rem; }
+.tour-bar button:hover:enabled { color: var(--blue); border-color: var(--blue); }
+.tour-bar button:disabled { color: var(--muted); background: var(--page); cursor: default; }
+.tour { min-height: 0; }
+.tour iframe { display: block; width: 100%; height: 100%; background: var(--surface); border: 0; }
+.tour iframe:not([src]) { display: none; }
+.tour noscript p { margin: 16px; }
+#tour-help { inset: 49px 8px auto auto; width: min(360px, calc(100% - 16px)); margin: 0; padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); box-shadow: 0 10px 24px #111a2b33; }
+#tour-help h2 { margin: 0; font-size: 1.1rem; }
+#tour-help p { margin: 8px 0; color: var(--muted); font-size: .9rem; line-height: 1.5; }
+#tour-help nav { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 12px; }
+@media (max-width: 500px) {
+  .tour-bar { gap: 6px; padding-inline: 6px; }
+  .tour-bar h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .tour-controls { flex: 1; margin: 0; }
+  .tour-bar select { flex: 1; }
+}
 @media (max-width: 800px) {
   .hero { grid-template-columns: 1fr; }
   .hero-screen { margin-right: 10px; box-shadow: 10px 10px 0 var(--lavender); }
@@ -96,8 +107,6 @@ h1, h2, h3 { font-family: var(--display); }
   .hero, .comparison { width: calc(100% - 32px); }
   .showcase, .closing { padding-inline: 16px; }
   .showcase-grid { grid-template-columns: 1fr; gap: 16px; }
-  .tour { width: calc(100% - 20px); }
-  .tour-intro, .tour-controls { align-items: flex-start; flex-direction: column; gap: 10px; }
   .comparison table, .comparison tbody, .comparison tr, .comparison th, .comparison td { display: block; width: auto; }
   .comparison thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .comparison th:first-child { width: auto; background: #e8ecfc; }

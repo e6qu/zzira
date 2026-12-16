@@ -1,3 +1,10 @@
+:root { --topbar-height: 48px; }
+
+@media (max-width: 520px) {
+  .global-header { flex-wrap: nowrap; }
+  .global-header .global-search { display: none; }
+}
+
 .demo-notice {
   position: fixed;
   z-index: 80;

@@ -201,10 +201,12 @@ func TestFilterSubscriptionsReachViewersAndGroups(t *testing.T) {
 			exec(`DELETE FROM users WHERE id=$1`, id)
 		}
 	})
-	if _, _, err = st.CreateIssue(ctx, ownerID, projectID, "Watched work", json.RawMessage(`{"type":"doc","version":1,"content":[]}`), "st_todo", "it_task", "", "", nil, nil, "", ""); err != nil {
-		t.Fatal(err)
+	for id, summary := range map[string]string{ownerID: "Owner's work", memberID: "Member's own work"} {
+		if _, _, err = st.CreateIssue(ctx, ownerID, projectID, summary, json.RawMessage(`{"type":"doc","version":1,"content":[]}`), "st_todo", "it_task", "", id, nil, nil, "", ""); err != nil {
+			t.Fatal(err)
+		}
 	}
-	filter, err := st.CreateManagedFilter(ctx, NewID("flt"), workspaceID, ownerID, FilterDetails{Name: "Everything", JQL: "project = " + projectKey})
+	filter, err := st.CreateManagedFilter(ctx, NewID("flt"), workspaceID, ownerID, FilterDetails{Name: "My work", JQL: "project = " + projectKey + " AND assignee = currentUser()"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,22 +245,45 @@ func TestFilterSubscriptionsReachViewersAndGroups(t *testing.T) {
 	if err = runner.DrainOnce(ctx, workspaceID); err != nil {
 		t.Fatal(err)
 	}
-	var recipients []string
-	rows, err := st.Pool.Query(ctx, `SELECT recipient FROM email_outbox WHERE workspace_id=$1 ORDER BY recipient`, workspaceID)
+	deliveries := map[string]string{}
+	rows, err := st.Pool.Query(ctx, `SELECT recipient,body FROM email_outbox WHERE workspace_id=$1`, workspaceID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for rows.Next() {
-		var recipient string
-		if err := rows.Scan(&recipient); err != nil {
+		var recipient, body string
+		if err := rows.Scan(&recipient, &body); err != nil {
 			t.Fatal(err)
 		}
-		recipients = append(recipients, recipient)
+		deliveries[recipient] = body
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	rows.Close()
-	// The group's members received it; nobody else did.
-	if len(recipients) != 2 || recipients[0] != memberID+"@example.test" && recipients[1] != memberID+"@example.test" {
-		t.Fatalf("group email recipients = %v", recipients)
+	if len(deliveries) != 2 {
+		t.Fatalf("wanted two group deliveries, got %d", len(deliveries))
+	}
+	for recipient, summary := range map[string]string{ownerID: "Owner's work", memberID: "Member's own work"} {
+		if body := deliveries[recipient+"@example.test"]; !strings.Contains(body, summary) || !strings.Contains(body, "1 work items") {
+			t.Fatalf("group delivery for %s did not contain their assigned work: %q", recipient, body)
+		}
+	}
+
+	// A group with a single member still receives its results.
+	exec(`DELETE FROM email_outbox WHERE workspace_id=$1`, workspaceID)
+	exec(`DELETE FROM group_members WHERE group_id=$1::uuid AND user_id=$2`, groupID, memberID)
+	solo, err := st.SaveFilterSubscription(ctx, workspaceID, ownerID, filter.ID, FilterSubscriptionInput{Expression: "0 9 * * *", GroupID: groupID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE filter_subscriptions SET next_run_at=$2 WHERE id=$1`, solo.ID, now.Add(-time.Minute))
+	if err = runner.DrainOnce(ctx, workspaceID); err != nil {
+		t.Fatal(err)
+	}
+	var onlyRecipient string
+	if err = st.Pool.QueryRow(ctx, `SELECT recipient FROM email_outbox WHERE workspace_id=$1`, workspaceID).Scan(&onlyRecipient); err != nil || onlyRecipient != ownerID+"@example.test" {
+		t.Fatalf("single-member group recipient = %q, err=%v", onlyRecipient, err)
 	}
 
 	// A filter that matches nothing is not emailed unless it was told to.
