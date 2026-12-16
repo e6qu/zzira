@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Try ZZIRA · Interactive demo</title>
+  <link rel="icon" href="../mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../site.css">
+  <script type="module" src="./guide.mjs"></script>
+</head>
+<body class="demo-page">
+  <header class="site-header">
+    <a class="wordmark" href="../"><img src="../mark.svg" width="32" height="32" alt=""> ZZIRA</a>
+    <nav aria-label="Site">
+      <a href="./" aria-current="page">Demo</a><a href="../compare/">Compare</a><a href="../storybook/">Storybook</a>
+    </nav>
+  </header>
+  <main class="tour">
+    <div class="tour-intro">
+      <div><h1>Explore Northwind</h1><p>A sample workspace you can try in your browser. Reset returns the current screen to its starting state.</p></div>
+      <label for="tour-scene">Demo step <select id="tour-scene"></select></label>
+    </div>
+    <div class="tour-controls">
+      <p id="tour-hint" aria-live="polite"></p>
+      <div><button id="reset" type="button">Reset</button><button id="previous" type="button">Previous</button><button id="next" type="button">Next</button></div>
+    </div>
+    <iframe id="workspace" title="ZZIRA demo" sandbox="allow-scripts allow-same-origin"></iframe>
+    <noscript><p>The interactive demo needs JavaScript. <a href="../">See screenshots</a>.</p></noscript>
+  </main>
+</body>
+</html>

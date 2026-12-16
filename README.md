@@ -36,6 +36,12 @@ WASM binary are unchanged.
 
 ## Try it
 
+Explore the [presentation site](https://e6qu.github.io/zzira/), open the
+[interactive demo](https://e6qu.github.io/zzira/demo/), or browse the
+[component Storybook](https://e6qu.github.io/zzira/storybook/). The
+[feature comparison](https://e6qu.github.io/zzira/compare/) covers Jira,
+Jira Service Management, Confluence, and Atlassian Cloud.
+
 ```sh
 docker compose up -d --build
 docker compose exec zzira /zzira-server -mode=seed
@@ -79,6 +85,7 @@ history and wiki content are declared in [demo/company.json](demo/company.json).
 | `migrations/` | Schema |
 | `api/` | Pinned Atlassian specifications and conformance evidence |
 | `e2e/` | Playwright journeys |
+| `site/` | GitHub Pages presentation, scripted demo, comparison, and Storybook |
 | `docs/` | Reference for every surface ([index](docs/README.md)) |
 
 ## License

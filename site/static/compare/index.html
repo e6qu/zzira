@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Compare what ZZIRA implements with Jira, Jira Service Management, Confluence, and Atlassian Cloud.">
+  <title>ZZIRA · Compare with Atlassian Cloud</title>
+  <link rel="icon" href="../mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    <a class="wordmark" href="../"><img src="../mark.svg" width="32" height="32" alt=""> ZZIRA</a>
+    <nav aria-label="Site"><a href="../demo/">Demo</a><a href="./" aria-current="page">Compare</a><a href="../storybook/">Storybook</a></nav>
+  </header>
+  <main class="comparison" id="main">
+    <header class="compare-intro">
+      <h1>ZZIRA and Atlassian Cloud</h1>
+      <p>Compare the workflows you can use today, the gaps that matter when moving, and the Cloud services that sit outside ZZIRA’s scope.</p>
+    </header>
+    <nav class="section-links" aria-label="Compare by product"><a href="#jira">Jira</a><a href="#service">Service Management</a><a href="#confluence">Confluence</a><a href="#platform">Cloud platform</a></nav>
+    <section id="jira" aria-labelledby="jira-title">
+      <h2 id="jira-title">Jira</h2>
+      <table>
+        <thead><tr><th scope="col">Capability</th><th scope="col">Atlassian Cloud</th><th scope="col">Implemented in ZZIRA</th><th scope="col">Coverage and gaps</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Work tracking</th><td data-label="Atlassian Cloud">Projects, work items, fields, workflow rules, JQL, saved filters, and bulk operations.</td><td data-label="Implemented in ZZIRA">Work items, subtasks, workflow drafts and publishing, screens and schemes, JQL and saved filters, bulk edit, move, transition, delete, and watch.</td><td data-label="Coverage and gaps">Some worklog visibility, screen layout, and app workflow rule behavior remains partial.</td></tr>
+          <tr><th scope="row">Delivery planning</th><td data-label="Atlassian Cloud">Scrum and Kanban, backlogs, releases, timeline, and advanced planning on eligible plans.</td><td data-label="Implemented in ZZIRA">Boards, sprints, ranking, epics, timelines, releases, Plans with capacity, dependencies, scenarios, and auto-scheduling.</td><td data-label="Coverage and gaps">Boards and backlogs stop at Epic. Plan field and scheduling coverage is partial.</td></tr>
+          <tr><th scope="row">Reporting</th><td data-label="Atlassian Cloud">Boards, reports, dashboards, and gadgets. Enterprise offerings add Analytics and the Data Lake.</td><td data-label="Implemented in ZZIRA">Sprint and velocity reports, cumulative flow, DORA, configurable dashboards, workload charts, wallboards, and email subscriptions.</td><td data-label="Coverage and gaps">Dashboard REST coverage is partial. Cloud Data Lake and Atlassian Analytics are Cloud services.</td></tr>
+        </tbody>
+      </table>
+      <p class="references"><a href="https://www.atlassian.com/software/jira/guides/more/jira-editions">Atlassian Jira editions</a><a href="https://github.com/e6qu/zzira/blob/main/docs/CLOUD_PARITY.md#status">ZZIRA compatibility ledger</a><a href="../demo/#work">Try All work</a></p>
+    </section>
+    <section id="service" aria-labelledby="service-title">
+      <h2 id="service-title">Jira Service Management</h2>
+      <table>
+        <thead><tr><th scope="col">Capability</th><th scope="col">Atlassian Cloud</th><th scope="col">Implemented in ZZIRA</th><th scope="col">Coverage and gaps</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Request handling</th><td data-label="Atlassian Cloud">Help centers, request types, forms, queues, SLAs, knowledge base, approvals, and satisfaction surveys.</td><td data-label="Implemented in ZZIRA">Customer portals, request forms with draft recovery, queues, SLAs, approvals, CSAT, customers and organizations, knowledge base, and incident, problem, and change management.</td><td data-label="Coverage and gaps">Some API and browser options remain partial. Atlassian’s virtual service agent is outside scope.</td></tr>
+          <tr><th scope="row">Assets</th><td data-label="Atlassian Cloud">Asset schemas and relationships, querying, and inventory imports.</td><td data-label="Implemented in ZZIRA">Schemas, objects and relationships, AQL, portal choices, request impact, and CSV import.</td><td data-label="Coverage and gaps">Attribute inheritance, typed references, AQL inside JQL, and richer imports remain planned.</td></tr>
+        </tbody>
+      </table>
+      <p class="references"><a href="https://www.atlassian.com/software/jira/service-management/features/itsm">Atlassian ITSM features</a><a href="https://github.com/e6qu/zzira/blob/main/docs/SERVICE_MANAGEMENT.md">ZZIRA service management</a><a href="../demo/#service">Try the help center</a></p>
+    </section>
+    <section id="confluence" aria-labelledby="confluence-title">
+      <h2 id="confluence-title">Confluence</h2>
+      <table>
+        <thead><tr><th scope="col">Capability</th><th scope="col">Atlassian Cloud</th><th scope="col">Implemented in ZZIRA</th><th scope="col">Coverage and gaps</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Pages and knowledge</th><td data-label="Atlassian Cloud">Spaces, pages, blogs, version history, comments, macros, search, and personalized discovery.</td><td data-label="Implemented in ZZIRA">Spaces, pages, blogs, history, comments, common macros, tasks, CQL, recent and starred content, analytics, and redaction.</td><td data-label="Coverage and gaps">Some macros, permissions, and import and export formats remain partial.</td></tr>
+          <tr><th scope="row">Live editing</th><td data-label="Atlassian Cloud">Real-time editing and collaboration across documents and whiteboards.</td><td data-label="Implemented in ZZIRA">Polled presence, body merging, carets, and offline draft recovery on supported editors.</td><td data-label="Coverage and gaps">Server push, full structural merge, and live whiteboards or databases remain planned.</td></tr>
+          <tr><th scope="row">Whiteboards and databases</th><td data-label="Atlassian Cloud">Collaborative canvas, Jira work item integrations, and database views. Whiteboard features vary by plan.</td><td data-label="Implemented in ZZIRA">Whiteboard templates, editable objects and connectors, keyboard moves, pan, zoom and fit, and typed databases.</td><td data-label="Coverage and gaps">Smart connectors, live canvas collaboration, and richer database views, formulas, and imports remain gaps.</td></tr>
+        </tbody>
+      </table>
+      <p class="references"><a href="https://www.atlassian.com/software/confluence/features">Atlassian Confluence features</a><a href="https://support.atlassian.com/confluence-cloud/docs/understand-confluence-whiteboards-plans-and-features/">Cloud whiteboard plans</a><a href="https://github.com/e6qu/zzira/blob/main/docs/CONFLUENCE_SITE_SURFACES.md">ZZIRA wiki coverage</a><a href="../demo/#whiteboard">Try the whiteboard</a></p>
+    </section>
+    <section id="platform" aria-labelledby="platform-title">
+      <h2 id="platform-title">Atlassian Cloud platform</h2>
+      <table>
+        <thead><tr><th scope="col">Capability</th><th scope="col">Atlassian Cloud</th><th scope="col">Implemented in ZZIRA</th><th scope="col">Coverage and gaps</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Identity and administration</th><td data-label="Atlassian Cloud">Organization administration, managed accounts, centralized security, SSO, and SCIM provisioning on eligible plans.</td><td data-label="Implemented in ZZIRA">Local accounts, passkeys, OIDC, SAML sign-in, site and project permissions, and organization directory, domain, and audit endpoints.</td><td data-label="Coverage and gaps">Managed accounts, SCIM product access, and SAML single logout remain partial or planned.</td></tr>
+          <tr><th scope="row">Automation and apps</th><td data-label="Atlassian Cloud">Automation rules, Marketplace integrations, and Atlassian-hosted Forge.</td><td data-label="Implemented in ZZIRA">Event, scheduled, manual, and webhook triggers, rule actions, audit, and signed Connect-compatible apps.</td><td data-label="Coverage and gaps">The action catalog and Connect module coverage are partial. Hosted Forge compute is outside scope.</td></tr>
+          <tr><th scope="row">APIs and hosting</th><td data-label="Atlassian Cloud">Managed hosting, subscriptions, site APIs, and platform services such as Rovo.</td><td data-label="Implemented in ZZIRA">Self-hosted deployment with Jira, Jira Software, Jira Service Management, Confluence, Automation, and Organizations REST surfaces. Supported work item views use a local browser replica.</td><td data-label="Coverage and gaps">Pinned operations are assessed as partial. Billing and Atlassian AI services are outside scope.</td></tr>
+        </tbody>
+      </table>
+      <p class="references"><a href="https://developer.atlassian.com/cloud/admin/organization/rest/">Atlassian Organizations REST</a><a href="https://developer.atlassian.com/platform/forge/introduction/the-forge-platform/">Atlassian Forge</a><a href="https://github.com/e6qu/zzira/blob/main/PLAN.md">ZZIRA roadmap</a></p>
+    </section>
+  </main>
+  <footer class="site-footer"><p>Cloud availability varies by plan. For API options and tested behavior, use the compatibility ledger.</p><a href="https://github.com/e6qu/zzira/blob/main/docs/CLOUD_PARITY.md">Read the ledger</a></footer>
+</body>
+</html>

@@ -16,6 +16,7 @@ import urllib.request
 
 UTC = dt.timezone.utc
 WAIT = dt.timedelta(hours=24)
+NPM_LOCKS = ('e2e/package-lock.json', 'site/package-lock.json')
 
 
 def timestamp(value):
@@ -50,8 +51,10 @@ def inventory(read, paths):
     match = re.search(r'^go (\d+\.\d+\.\d+)$', mod, re.M)
     if match:
         result.add(('go', 'golang.org/toolchain', f'v0.0.1-go{match[1]}.linux-amd64'))
-    lock = read('e2e/package-lock.json')
-    if lock:
+    for lock_path in NPM_LOCKS:
+        lock = read(lock_path)
+        if not lock:
+            continue
         for path, package in json.loads(lock).get('packages', {}).items():
             if 'node_modules/' in path:
                 result.add(('npm', path.rsplit('node_modules/', 1)[1], package['version']))
@@ -174,7 +177,7 @@ def main():
     parser.add_argument('--base', required=True, help='Pull request base SHA')
     args = parser.parse_args()
     subprocess.run(['git', 'cat-file', '-e', args.base + '^{commit}'], check=True)
-    paths = ['go.mod', 'e2e/package-lock.json', 'web/static/htmx/htmx.min.js', 'web/static/sortable.min.js', 'web/static/sqlite/sqlite3.js', 'Dockerfile', 'docker-compose.yml']
+    paths = ['go.mod', *NPM_LOCKS, 'web/static/htmx/htmx.min.js', 'web/static/sortable.min.js', 'web/static/sqlite/sqlite3.js', 'Dockerfile', 'docker-compose.yml']
     paths += [str(path) for path in Path('.github').rglob('*') if path.suffix in ('.yml', '.txt')]
 
     @functools.lru_cache(maxsize=None)
@@ -185,12 +188,18 @@ def main():
     # Older branches used floating action/image tags. They are only a baseline;
     # the current manifests must be pinned before any new dependencies execute.
     def old_inventory():
-        old_paths = [path for path in paths if path in ('go.mod', 'e2e/package-lock.json', 'web/static/htmx/htmx.min.js', 'web/static/sortable.min.js', 'web/static/sqlite/sqlite3.js') or path.endswith('-requirements.txt')]
+        old_paths = [path for path in paths if path in ('go.mod', *NPM_LOCKS, 'web/static/htmx/htmx.min.js', 'web/static/sortable.min.js', 'web/static/sqlite/sqlite3.js') or path.endswith('-requirements.txt')]
         return inventory(previous, old_paths)
 
     now = dt.datetime.now(UTC)
     try:
-        current = inventory(lambda path: Path(path).read_text(), paths)
+        def working_file(path):
+            file = Path(path)
+            if path in NPM_LOCKS and not file.exists():
+                return ''
+            return file.read_text()
+
+        current = inventory(working_file, paths)
         before = old_inventory()
         # Keep immutable actions/images from the base out of the network check.
         for dependency in current:

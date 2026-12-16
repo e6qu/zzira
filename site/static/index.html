@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Explore ZZIRA, an open-source, self-hosted workspace for issues, service requests, and team knowledge.">
+  <title>ZZIRA · Work, service, and knowledge on your own server</title>
+  <link rel="icon" href="./mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    <a class="wordmark" href="./" aria-current="page"><img src="./mark.svg" width="32" height="32" alt=""> ZZIRA</a>
+    <nav aria-label="Site">
+      <a href="./demo/">Demo</a><a href="./compare/">Compare</a><a href="./storybook/">Storybook</a>
+    </nav>
+  </header>
+  <main id="main">
+    <section class="hero">
+      <div class="hero-copy">
+        <p class="eyebrow">Open source · Self-hosted</p>
+        <h1>Work, service,<br>and knowledge.</h1>
+        <p>Run project boards, service desks, and a team wiki on your own server. Explore ZZIRA in a sample workspace built around a payments team.</p>
+        <div class="actions"><a class="primary" href="./demo/">Try the demo <span aria-hidden="true">↗</span></a><a href="https://github.com/e6qu/zzira/blob/main/docs/GETTING_STARTED.md">Install ZZIRA</a></div>
+      </div>
+      <figure class="hero-screen">
+        <div class="screen-label"><span>PAY</span> Payments board</div>
+        <img src="./screenshots/board.jpg" width="1440" height="900" alt="The Northwind Payments board in ZZIRA, with work item cards grouped by status">
+        <figcaption>Northwind sample workspace <a href="./demo/#board">Explore the board <span aria-hidden="true">↗</span></a></figcaption>
+      </figure>
+    </section>
+    <section class="showcase" aria-labelledby="workspace">
+      <header class="section-title"><h2 id="workspace">Inside the workspace</h2><a href="./compare/">Compare with Atlassian Cloud <span aria-hidden="true">↗</span></a></header>
+      <div class="showcase-grid">
+        <a class="feature" href="./demo/#work">
+          <div class="feature-copy"><h3>Triage without leaving the list</h3><p>Search a project, open a preview, and select work for bulk actions.</p></div>
+          <img src="./screenshots/work.jpg" width="1440" height="900" loading="lazy" alt="All work with an issue list and a selected issue preview">
+        </a>
+        <a class="feature" href="./demo/#dashboard">
+          <div class="feature-copy"><h3>See where the sprint stands</h3><p>Put sprint health, burndown, and workload by assignee on one dashboard.</p></div>
+          <img src="./screenshots/dashboard.jpg" width="1440" height="900" loading="lazy" alt="The This sprint dashboard with sprint health, burndown, and work distribution gadgets">
+        </a>
+        <a class="feature" href="./demo/#whiteboard">
+          <div class="feature-copy"><h3>Connect ideas on a whiteboard</h3><p>Sketch systems with notes and connectors alongside the team handbook.</p></div>
+          <img src="./screenshots/whiteboard.jpg" width="1440" height="900" loading="lazy" alt="A whiteboard mapping the Northwind payments architecture with connected notes">
+        </a>
+        <a class="feature" href="./demo/#service">
+          <div class="feature-copy"><h3>Give requests a place to land</h3><p>Group customer and internal requests into dedicated service portals.</p></div>
+          <img src="./screenshots/service.jpg" width="1440" height="900" loading="lazy" alt="The service help center with a directory of Northwind service portals">
+        </a>
+      </div>
+    </section>
+    <section class="closing">
+      <h2>Explore the design language</h2>
+      <p>See buttons, status indicators, forms, and other UI components in the same light and dark themes used by ZZIRA.</p>
+      <a href="./storybook/">Open Storybook <span aria-hidden="true">↗</span></a>
+    </section>
+  </main>
+  <footer class="site-footer"><p>ZZIRA is an independent AGPL-licensed project. Atlassian product names are used for comparison.</p><a href="https://github.com/e6qu/zzira">Source on GitHub</a></footer>
+</body>
+</html>
