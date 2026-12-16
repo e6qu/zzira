@@ -26,10 +26,12 @@ class DependencyAgeTests(unittest.TestCase):
     def test_transitive_npm_packages_are_included(self):
         files = {'go.mod': '', 'e2e/package-lock.json': '''{"packages": {
             "": {}, "node_modules/@playwright/test": {"version": "1.64.0"},
-            "node_modules/playwright/node_modules/example": {"version": "2.0.0"}}}'''}
+            "node_modules/playwright/node_modules/example": {"version": "2.0.0"}}}''',
+            'site/package-lock.json': '{"packages": {"node_modules/storybook": {"version": "11.0.6"}}}'}
         dependencies = policy.inventory(lambda path: files.get(path, ''), [])
         self.assertIn(('npm', '@playwright/test', '1.64.0'), dependencies)
         self.assertIn(('npm', 'example', '2.0.0'), dependencies)
+        self.assertIn(('npm', 'storybook', '11.0.6'), dependencies)
 
     def test_floating_actions_images_and_node_versions_are_refused(self):
         path = '.github/workflows/example.yml'

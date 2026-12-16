@@ -3,6 +3,7 @@ bin/
 *.log
 .DS_Store
 node_modules/
+site/dist/
 __pycache__/
 *.pyc
 e2e/test-results/

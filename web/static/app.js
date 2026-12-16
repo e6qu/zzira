@@ -20,6 +20,7 @@
   }
 
   const authPage = location.pathname === '/login' || location.pathname === '/signed-out';
+  const staticDemo = document.body.hasAttribute('data-static-demo');
   if (authPage) storageRemove('sessionStorage', 'zzira-replica-id');
 
   function savedTheme() {
@@ -284,6 +285,7 @@
   }
 
   function setSyncRail(state, label, detail) {
+    if (staticDemo) return;
     const rail = document.getElementById('sync-rail');
     if (!rail) return;
     rail.dataset.state = state;
@@ -822,7 +824,7 @@
     storageSet('sessionStorage', key, id);
     return id;
   }
-  const worker = replicaView && typeof Worker === 'function'
+  const worker = replicaView && !staticDemo && typeof Worker === 'function'
     ? new Worker('/static/worker.js?v=70&replica=' + encodeURIComponent(replicaID()))
     : null;
   const banner = () => document.getElementById('sync-banner');
@@ -2032,7 +2034,7 @@
   // ---- Board drag & drop: rank (+ transition) commands ----
   function initBoard(scope) {
     const board = (scope || document).querySelector('#board');
-    if (!board || board.dataset.ready) return;
+    if (!board || board.dataset.ready || staticDemo) return;
     board.dataset.ready = '1';
     const boardID = document.body.getAttribute('data-board') || '';
     let grabbedCard = null;
@@ -2195,7 +2197,7 @@
   }
 
   // ---- Service worker for offline page shells ----
-  if ('serviceWorker' in navigator) {
+  if ('serviceWorker' in navigator && !staticDemo) {
     navigator.serviceWorker.register('/sw.js').then((registration) => {
       if (authPage) {
         const target = navigator.serviceWorker.controller || registration.active;

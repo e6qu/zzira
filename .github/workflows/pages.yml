@@ -1,0 +1,100 @@
+name: pages
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:17.12-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+        env:
+          POSTGRES_USER: zzira
+          POSTGRES_PASSWORD: zzira
+          POSTGRES_DB: zzira
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U zzira"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Check dependency release ages
+        if: github.event_name == 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/dependency-age.py --base "$BASE_SHA"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.21.0"
+          cache: npm
+          cache-dependency-path: |
+            e2e/package-lock.json
+            site/package-lock.json
+      - name: Install browser and build dependencies
+        run: |
+          npm ci --prefix e2e
+          npm ci --prefix site
+          cd e2e
+          npx playwright install --with-deps chromium
+      - name: Capture the workspace and build the site
+        env:
+          DATABASE_URL: postgres://zzira:zzira@localhost:5433/zzira?sslmode=disable
+          WORKSPACE_SLUG: northwind
+          DATA_DIR: ${{ runner.temp }}/northwind-data
+          ZZIRA_URL: http://localhost:8080
+          ZZIRA_EXTERNAL_URL: http://localhost:8080
+        run: |
+          go build -o "$RUNNER_TEMP/zzira-pages-server" ./cmd/server
+          python3 site/seed.py > "$RUNNER_TEMP/northwind.json"
+          "$RUNNER_TEMP/zzira-pages-server" -mode=demo -scenario="$RUNNER_TEMP/northwind.json"
+          "$RUNNER_TEMP/zzira-pages-server" -addr localhost:8080 &
+          trap 'kill "$!" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 8 --retry-connrefused "$ZZIRA_URL/healthz"
+          bash site/build.sh "$RUNNER_TEMP/pages/zzira"
+      - name: Test the static artifact under the project prefix
+        run: |
+          python3 -m http.server 4173 --bind 127.0.0.1 --directory "$RUNNER_TEMP/pages" &
+          trap 'kill "$!" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 5 --retry-connrefused http://127.0.0.1:4173/zzira/ >/dev/null
+          node e2e/pages-check.mjs http://127.0.0.1:4173/zzira/
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: ${{ runner.temp }}/pages/zzira
+          retention-days: 7
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
