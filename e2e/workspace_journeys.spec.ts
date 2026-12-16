@@ -69,6 +69,12 @@ test('sign-in, assigned work, and project search avoid replica downloads', async
 test('mobile search brings the selected preview into view and returns focus', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 740 });
   await login(page);
+  await page.getByRole('button', { name: 'Expand sidebar', exact: true }).click();
+  const switcher = page.locator('.project-switcher');
+  await switcher.locator('summary').click();
+  await switcher.getByRole('searchbox', { name: 'Filter projects' }).fill('zzira demo');
+  await switcher.getByRole('link', { name: /ZZIRA Demo/ }).click();
+  await expect(page).toHaveURL('/projects/ZZ');
   const search = page.getByRole('searchbox', { name: 'Search work in ZZ' });
   await search.fill(summary);
   await page.getByRole('button', { name: 'Run work search', exact: true }).click();

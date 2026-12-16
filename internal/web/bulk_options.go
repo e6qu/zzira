@@ -21,7 +21,7 @@ type bulkEditOptions struct {
 // list no longer evaluates edit screens or transitions on every result.
 func (h *Handler) BulkIssueOptions(w http.ResponseWriter, r *http.Request) {
 	kind := r.PathValue("kind")
-	if kind != "edit" && kind != "transition" {
+	if kind != "edit" && kind != "transition" && kind != "move" && kind != "automation" {
 		http.NotFound(w, r)
 		return
 	}
@@ -40,7 +40,48 @@ func (h *Handler) BulkIssueOptions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if kind == "transition" {
+	switch kind {
+	case "move":
+		projects, err := h.Store.ProjectsWithPermissions(ctx, workspaceID, user.ID, []string{"BROWSE_PROJECTS", "CREATE_ISSUES"})
+		if err != nil {
+			log.Printf("load bulk destinations: %v", err)
+			http.Error(w, "Could not load destinations.", http.StatusInternalServerError)
+			return
+		}
+		// Changing a work type within the source project needs no create grant.
+		destinations := []*models.Project{project}
+		destination := project
+		for _, option := range projects {
+			if option.ID != project.ID {
+				destinations = append(destinations, option)
+			}
+			if option.Key == r.PostFormValue("destination") {
+				destination = option
+			}
+		}
+		types, err := h.Store.ProjectIssueTypes(ctx, workspaceID, destination.ID, nil)
+		if err != nil {
+			log.Printf("load bulk destination work types: %v", err)
+			http.Error(w, "Could not load work types.", http.StatusInternalServerError)
+			return
+		}
+		writeFragment(w, "bulk_move_options", struct {
+			Project, Destination *models.Project
+			Destinations         []*models.Project
+			Types                []models.IssueType
+		}{project, destination, destinations, types})
+	case "automation":
+		rules, err := h.manualRulesFor(r, workspaceID, project.ID)
+		if err != nil {
+			log.Printf("load bulk automation rules: %v", err)
+			http.Error(w, "Could not load automation rules.", http.StatusInternalServerError)
+			return
+		}
+		writeFragment(w, "bulk_automation_options", struct {
+			Project *models.Project
+			Rules   []manualRuleView
+		}{project, rules})
+	case "transition":
 		transitions, err := h.commonBulkTransitions(ctx, workspaceID, user.ID, issues)
 		if err != nil {
 			log.Printf("load bulk transitions: %v", err)
@@ -51,15 +92,15 @@ func (h *Handler) BulkIssueOptions(w http.ResponseWriter, r *http.Request) {
 			Project     *models.Project
 			Transitions []models.WorkflowTransition
 		}{project, transitions})
-		return
+	default:
+		options, err := h.loadBulkEditOptions(r, workspaceID, user.ID, project, issues)
+		if err != nil {
+			log.Printf("load bulk edit options: %v", err)
+			http.Error(w, "Could not load edit fields.", http.StatusInternalServerError)
+			return
+		}
+		writeFragment(w, "bulk_edit_options", options)
 	}
-	options, err := h.loadBulkEditOptions(r, workspaceID, user.ID, project, issues)
-	if err != nil {
-		log.Printf("load bulk edit options: %v", err)
-		http.Error(w, "Could not load edit fields.", http.StatusInternalServerError)
-		return
-	}
-	writeFragment(w, "bulk_edit_options", options)
 }
 
 func (h *Handler) loadBulkEditOptions(r *http.Request, workspaceID, userID string, project *models.Project, issues []*models.Issue) (bulkEditOptions, error) {

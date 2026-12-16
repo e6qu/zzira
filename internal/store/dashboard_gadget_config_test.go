@@ -87,10 +87,13 @@ func TestChartGadgetsGroupAndScopeWork(t *testing.T) {
 			}
 		}
 	}
-	for _, key := range []string{"com.zzira:two-dimensional-statistics", "com.zzira:heat-map", "com.zzira:pie-chart", "com.zzira:issue-statistics"} {
+	for _, key := range []string{"com.zzira:two-dimensional-statistics", "com.zzira:heat-map", "com.zzira:pie-chart", "com.zzira:workload-pie", "com.zzira:issue-statistics"} {
 		if !catalog[key] || models.ListGadget(key) || models.ReportGadget(key) || !models.ChartGadget(key) {
 			t.Fatalf("%s is not a catalogued chart gadget", key)
 		}
+	}
+	if err := NormalizeGadgetConfig(&models.GadgetConfig{WorkloadMeasure: "points"}); !errors.Is(err, ErrDashboardValidation) {
+		t.Fatalf("unsupported workload measure: %v", err)
 	}
 	// Streams and reports neither list nor count work by a grouping.
 	bubbles := models.GadgetConfig{}

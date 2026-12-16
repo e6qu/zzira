@@ -108,12 +108,7 @@ type createDialogData struct {
 }
 
 type projectIssuesData struct {
-	Project    *models.Project
-	Projects   []*models.Project
-	IssueTypes []models.IssueType
-	// BulkRules are the manual automation rules that cover this project, which
-	// a selection can be run through.
-	BulkRules    []manualRuleView
+	Project      *models.Project
 	BoardID      string
 	Issues       []*models.Issue
 	Selected     *models.Issue
@@ -1761,16 +1756,6 @@ func (h *Handler) ProjectIssues(w http.ResponseWriter, r *http.Request, key stri
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	statuses, err := h.Store.StatusesForProject(r.Context(), wsID, project.ID, true)
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	members, err := h.Store.MembersByWorkspace(r.Context(), wsID)
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
 	filters, err := h.Store.ListFilters(r.Context(), wsID, user.ID)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -1795,10 +1780,20 @@ func (h *Handler) ProjectIssues(w http.ResponseWriter, r *http.Request, key stri
 		}
 	}
 	params := parseNavigatorParams(values)
-	// The status filter offers the site's statuses, so it reads in the same
-	// language as the results below it. What it submits is still the id.
 	metadataNames := h.readerMetadataNames(r.Context(), wsID, user.ID)
-	translateStatuses(metadataNames, statuses)
+	var statuses []models.Status
+	var members []*models.User
+	if params.Mode == "basic" {
+		statuses, err = h.Store.StatusesForProject(r.Context(), wsID, project.ID, true)
+		if err == nil {
+			members, err = h.Store.MembersByWorkspace(r.Context(), wsID)
+		}
+		if err != nil {
+			http.Error(w, "Could not load search filters.", http.StatusInternalServerError)
+			return
+		}
+		translateStatuses(metadataNames, statuses)
+	}
 	data := projectIssuesData{
 		Notice: r.URL.Query().Get("notice"), BoardID: boardID,
 		Project: project, Statuses: statuses, Members: members, Filters: filters, ActiveFilter: activeFilter,
@@ -1809,16 +1804,6 @@ func (h *Handler) ProjectIssues(w http.ResponseWriter, r *http.Request, key stri
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
-	}
-	if data.CanBulk {
-		data.Projects, err = h.Store.ProjectsByWorkspace(r.Context(), wsID)
-		if err == nil {
-			data.IssueTypes, err = h.Store.IssueTypes(r.Context(), wsID)
-		}
-		if err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
 	}
 	data.Chips = navigatorChips(project.Key, params, members)
 	if params.Mode == "basic" {
@@ -1852,7 +1837,7 @@ func (h *Handler) ProjectIssues(w http.ResponseWriter, r *http.Request, key stri
 				translateIssues(metadataNames, issues)
 				data.Issues, data.Total = issues, total
 				if len(issues) > 0 {
-					data.Selected = issues[0]
+					data.Selected = navigatorPreview(issues, values.Get("selected"))
 					data.ResultStart = offset + 1
 					data.ResultEnd = offset + len(issues)
 				}
@@ -1894,15 +1879,18 @@ func (h *Handler) ProjectIssues(w http.ResponseWriter, r *http.Request, key stri
 		}
 		data.SortURLs[field] = navigatorURL(project.Key, sortParams, 1)
 	}
-	if data.CanBulk && len(data.Issues) > 0 {
-		// The rules somebody can run by hand here, so a selection can be run
-		// through one as the API's own bulk invocation does.
-		if data.BulkRules, err = h.manualRulesFor(r, wsID, project.ID); err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
+	h.writeWorkspacePage(w, r, "page_project", user, wsID, data, "issues", project.ID)
+}
+
+// navigatorPreview accepts a selection from the URL only if the work item
+// was returned on this page of the viewer's search.
+func navigatorPreview(issues []*models.Issue, key string) *models.Issue {
+	for _, issue := range issues {
+		if issue.Key == key {
+			return issue
 		}
 	}
-	h.writeWorkspacePage(w, r, "page_project", user, wsID, data, "issues", project.ID)
+	return issues[0]
 }
 
 func (h *Handler) commonBulkTransitions(ctx context.Context, workspaceID, userID string, issues []*models.Issue) ([]models.WorkflowTransition, error) {

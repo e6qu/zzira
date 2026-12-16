@@ -113,6 +113,7 @@ func GadgetCatalog() []GadgetDefinition {
 		{"com.zzira:filter-results", "Filter results", "A list of work items from a saved filter or JQL query.", ""},
 		{"com.zzira:issue-statistics", "Issue statistics", "Compare work by status, priority, type or assignee.", ""},
 		{"com.zzira:pie-chart", "Pie chart", "See how work is distributed, with an accessible data table.", ""},
+		{"com.zzira:workload-pie", "Workload pie chart", "Compare original estimates, remaining estimates or time spent by assignee.", ""},
 		{"com.zzira:assigned-to-me", "Assigned to me", "Your assigned work, evaluated for whoever views the dashboard.", ""},
 		{"com.zzira:created-vs-resolved", "Created vs. resolved chart", "Work created against work resolved in a project, day by day.", ""},
 		{"com.zzira:resolution-time", "Resolution time", "How long a project's work takes from creation to resolution.", ""},
@@ -220,6 +221,21 @@ func (g DashboardGadget) ChartGadget() bool {
 	return ChartGadget(g.ModuleKey)
 }
 
+func (g DashboardGadget) WorkloadGadget() bool { return g.ModuleKey == "com.zzira:workload-pie" }
+
+var WorkloadMeasures = []GadgetGrouping{
+	{"original", "Original estimate"}, {"remaining", "Remaining estimate"}, {"spent", "Time spent"},
+}
+
+func (c GadgetConfig) WorkloadLabel() string {
+	for _, measure := range WorkloadMeasures {
+		if measure.Key == c.WorkloadMeasure {
+			return measure.Name
+		}
+	}
+	return ""
+}
+
 // ProjectReportGadget reports whether the gadget draws a project report.
 func (g DashboardGadget) ProjectReportGadget() bool {
 	return ProjectReportGadget(g.ModuleKey)
@@ -262,7 +278,8 @@ type GadgetConfig struct {
 	DateField string `json:"dateField,omitempty"`
 	// BubbleAxis is what the bubble chart's vertical axis counts, participants
 	// or votes; bubbles are sized by the other.
-	BubbleAxis string `json:"bubbleAxis,omitempty"`
+	BubbleAxis      string `json:"bubbleAxis,omitempty"`
+	WorkloadMeasure string `json:"workloadMeasure,omitempty"`
 }
 
 // GroupLabel names the chart grouping for people.

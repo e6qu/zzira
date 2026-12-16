@@ -78,7 +78,8 @@ jobs:
   e2e-shard:
     name: e2e-shard (${{ matrix.shard }}/4)
     needs: dependency-age
-    runs-on: ubuntu-latest
+    # Playwright installs system packages. Keep its APT sources on a fixed Ubuntu release.
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false

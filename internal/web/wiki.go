@@ -51,6 +51,7 @@ type wikiData struct {
 	BlogProperties                        []models.WikiContentProperty
 	BlogLikeCount                         int
 	BlogLiked                             bool
+	BlogFavourite                         bool
 	PageLikeCount                         int
 	PageLiked                             bool
 	PageProperties                        []models.WikiContentProperty
@@ -107,7 +108,8 @@ type wikiData struct {
 	WatchingBlogPost   bool
 	WatchedLabels      map[string]bool
 	MoveTargets        []wikiMoveGroup
-	Starred            []*models.WikiPage
+	Starred            []store.WikiHomeLink
+	RecentlyViewed     []store.WikiHomeLink
 	PageFavourite      bool
 	PageOwnerName      string
 	OwnerChoices       []*models.User
@@ -242,10 +244,17 @@ func (h *Handler) WikiHome(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, msg, code)
 		return
 	}
-	data.Starred, err = h.Store.WikiFavouritePages(r.Context(), ws, user.ID)
-	if err != nil {
-		http.Error(w, "Could not load starred pages.", 500)
-		return
+	if spaceStatus == "current" {
+		w.Header().Set("Cache-Control", "private, no-store")
+		data.RecentlyViewed, err = h.Store.WikiRecentContent(r.Context(), ws, user.ID)
+		if err == nil {
+			data.Starred, err = h.Store.WikiStarredContent(r.Context(), ws, user.ID)
+		}
+		if err != nil {
+			log.Printf("wiki home activity: %v", err)
+			http.Error(w, "Could not load your wiki activity.", 500)
+			return
+		}
 	}
 	h.writeWorkspacePageStatus(w, r, "page_wiki_spaces", user, ws, data, "wiki", "", status)
 }
@@ -771,7 +780,7 @@ func (h *Handler) wikiBlogPost(w http.ResponseWriter, r *http.Request, creating 
 	properties := []models.WikiContentProperty{}
 	attachments := []*models.WikiAttachment{}
 	blogComments, blogInlineComments := []wikiCommentNode{}, []wikiCommentNode{}
-	likeCount, liked, watching := 0, false, false
+	likeCount, liked, watching, favourite := 0, false, false, false
 	blogTasks := []*models.WikiTask{}
 	if post.ID != "" {
 		versions, err = h.Store.WikiBlogPostVersions(r.Context(), ws, user.ID, post.ID, "-modified-date")
@@ -840,6 +849,13 @@ func (h *Handler) wikiBlogPost(w http.ResponseWriter, r *http.Request, creating 
 				http.Error(w, "Could not load blog post watch.", 500)
 				return
 			}
+			if !editing {
+				favourite, err = h.Store.IsWikiBlogPostFavourite(r.Context(), ws, user.ID, post.ID)
+				if err != nil {
+					http.Error(w, "Could not load blog post star.", 500)
+					return
+				}
+			}
 			blogTasks, err = h.Store.WikiTasks(r.Context(), ws, user.ID, store.WikiTaskFilter{BlogPostIDs: []string{post.ID}, IncludeBlank: true})
 			if err != nil {
 				http.Error(w, "Could not load blog post tasks.", 500)
@@ -882,7 +898,7 @@ func (h *Handler) wikiBlogPost(w http.ResponseWriter, r *http.Request, creating 
 			return
 		}
 	}
-	h.writeWorkspacePageStatus(w, r, "page_wiki_blogpost", user, ws, wikiData{Space: space, BlogPost: post, Versions: versions, Labels: labels, BlogProperties: properties, BlogLikeCount: likeCount, BlogLiked: liked, Attachments: attachments, Comments: blogComments, InlineComments: blogInlineComments, Editing: editing, CanEdit: true, Error: errorMessage, MentionPeople: people, WatchingBlogPost: watching, Tasks: blogTasks, ClassificationLevels: classLevels, ClassificationNames: classNames, PublishedClassification: classPublished, Redactions: redactions, CanRestoreRedactions: canRestoreRedactions}, "wiki", "", pageStatus)
+	h.writeWorkspacePageStatus(w, r, "page_wiki_blogpost", user, ws, wikiData{Space: space, BlogPost: post, Versions: versions, Labels: labels, BlogProperties: properties, BlogLikeCount: likeCount, BlogLiked: liked, BlogFavourite: favourite, Attachments: attachments, Comments: blogComments, InlineComments: blogInlineComments, Editing: editing, CanEdit: true, Error: errorMessage, MentionPeople: people, WatchingBlogPost: watching, Tasks: blogTasks, ClassificationLevels: classLevels, ClassificationNames: classNames, PublishedClassification: classPublished, Redactions: redactions, CanRestoreRedactions: canRestoreRedactions}, "wiki", "", pageStatus)
 }
 
 func (h *Handler) wikiBlogForDiscussion(w http.ResponseWriter, r *http.Request, ws, userID string) (*models.WikiBlogPost, bool) {
@@ -1037,6 +1053,13 @@ func (h *Handler) WikiBlogPostMetadata(w http.ResponseWriter, r *http.Request) {
 	}
 	action := r.PostFormValue("action")
 	switch action {
+	case "favourite":
+		favourite, parseErr := strconv.ParseBool(r.PostFormValue("favourite"))
+		if parseErr != nil {
+			err = fmt.Errorf("%w: favourite must be true or false", store.ErrWikiValidation)
+		} else {
+			err = h.Commands.SetWikiBlogPostFavourite(r.Context(), ws, user.ID, post.ID, favourite)
+		}
 	case "like":
 		liked, parseErr := strconv.ParseBool(r.PostFormValue("liked"))
 		if parseErr != nil {

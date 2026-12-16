@@ -22,9 +22,9 @@
   }());
 </script>
 <link rel="stylesheet" href="/static/css/tokens.css?v=4">
-<link rel="stylesheet" href="/static/css/workspace.css?v=72">
+<link rel="stylesheet" href="/static/css/workspace.css?v=74">
 <script src="/static/htmx/htmx.min.js?v=2.0.11" defer></script>
-<script src="/static/app.js?v=98" defer></script>
+<script src="/static/app.js?v=99" defer></script>
 {{end}}
 
 {{define "avatar"}}
@@ -568,7 +568,25 @@
     </section>
     {{if .Data.CanBulk}}<form method="post" action="/issues/{{.Data.Project.Key}}/bulk/delete" data-bulk-delete-form>{{end}}
     {{if .Data.Notice}}<p class="form-success" role="status">{{.Data.Notice}}</p>{{end}}
-    <div class="list-toolbar"><div><strong>{{.Data.Total}} work item{{if ne .Data.Total 1}}s{{end}}</strong>{{if .Data.ResultStart}}<span class="muted">Showing {{.Data.ResultStart}}–{{.Data.ResultEnd}}</span>{{end}}</div><div class="navigator-view-tools">{{if .Data.CanBulk}}<label class="bulk-notification"><input type="checkbox" name="sendNotification" value="true" checked> Notify watchers</label><details class="bulk-move-picker"><summary class="btn">Move selected</summary><div><label>Destination project<select name="project">{{range .Data.Projects}}<option value="{{.ID}}" {{if eq .ID $.Data.Project.ID}}selected{{end}}>{{.Key}} · {{.Name}}</option>{{end}}</select></label><label>Work type<select name="issueType">{{range .Data.IssueTypes}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label><label>Parent key <span class="muted">(sub-tasks only)</span><input name="parent" placeholder="{{.Data.Project.Key}}-123"></label><button class="btn btn-primary" type="submit" formaction="/issues/{{.Data.Project.Key}}/bulk/move" hx-confirm="Move the selected work items?">Start move</button></div></details>{{if .Data.Issues}}<details class="bulk-move-picker" data-bulk-options="/issues/{{.Data.Project.Key}}/bulk/options/transition"><summary class="btn">Transition selected</summary><div data-bulk-panel></div></details>{{end}}{{if .Data.BulkRules}}<details class="bulk-move-picker bulk-automation-picker"><summary class="btn">Run automation</summary><div><p class="muted">A rule runs on each selected work item, fifty at a time.</p>{{$key := .Data.Project.Key}}{{range .Data.BulkRules}}<fieldset class="bulk-automation-rule"><legend>{{.Name}}</legend>{{$rule := .}}{{range .Prompts}}<label for="bulk-input-{{$rule.UUID}}-{{.VariableName}}">{{.DisplayName}}{{if .Required}} <span class="muted">(required)</span>{{end}}</label><input id="bulk-input-{{$rule.UUID}}-{{.VariableName}}" name="input_{{$rule.UUID}}_{{.VariableName}}" {{if eq .InputType "NUMBER"}}type="number"{{else if eq .InputType "DATE"}}type="date"{{end}}>{{end}}<button class="btn btn-primary" type="submit" name="rule" value="{{.UUID}}" formaction="/issues/{{$key}}/bulk/automation" hx-confirm="Run this rule on the selected work items?">Run {{.Name}}</button></fieldset>{{end}}</div></details>{{end}}{{if .Data.Issues}}<details class="bulk-move-picker bulk-edit-picker" data-bulk-options="/issues/{{.Data.Project.Key}}/bulk/options/edit"><summary class="btn">Edit selected</summary><div data-bulk-panel></div></details>{{end}}<button class="btn" type="submit" formaction="/issues/{{.Data.Project.Key}}/bulk/watch">Watch selected</button><button class="btn" type="submit" formaction="/issues/{{.Data.Project.Key}}/bulk/unwatch">Unwatch selected</button><button class="btn btn-danger" type="submit" hx-confirm="Delete the selected work items? This cannot be undone.">Delete selected</button>{{end}}<span class="view-mode"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6h13M7 12h13M7 18h13"/><circle cx="4" cy="6" r=".8"/><circle cx="4" cy="12" r=".8"/><circle cx="4" cy="18" r=".8"/></svg> List</span><details class="column-picker"><summary class="btn">Columns</summary><fieldset><legend>Visible columns</legend><label><input type="checkbox" value="type" data-navigator-column checked> Type</label><label><input type="checkbox" value="status" data-navigator-column checked> Status</label><label><input type="checkbox" value="priority" data-navigator-column checked> Priority</label><label><input type="checkbox" value="assignee" data-navigator-column checked> Assignee</label><label><input type="checkbox" value="updated" data-navigator-column checked> Updated</label></fieldset></details></div></div>
+    <div class="list-toolbar">
+      <div><strong>{{.Data.Total}} work item{{if ne .Data.Total 1}}s{{end}}</strong>{{if .Data.ResultStart}}<span class="muted">Showing {{.Data.ResultStart}}–{{.Data.ResultEnd}}</span>{{end}}</div>
+      <div class="navigator-view-tools"><details class="column-picker"><summary class="btn">Columns</summary><fieldset><legend>Visible columns</legend><label><input type="checkbox" value="type" data-navigator-column checked> Type</label><label><input type="checkbox" value="status" data-navigator-column checked> Status</label><label><input type="checkbox" value="priority" data-navigator-column checked> Priority</label><label><input type="checkbox" value="assignee" data-navigator-column checked> Assignee</label><label><input type="checkbox" value="updated" data-navigator-column checked> Updated</label></fieldset></details></div>
+    </div>
+    {{if and .Data.CanBulk .Data.Issues}}
+    <section class="bulk-selection" aria-label="Bulk actions" data-bulk-selection hidden>
+      <div class="bulk-selection-state"><strong data-bulk-count role="status"></strong><button class="btn" type="button" data-bulk-clear>Clear selection</button></div>
+      <div class="bulk-selection-actions">
+        <details class="bulk-move-picker" data-bulk-options="/issues/{{.Data.Project.Key}}/bulk/options/move"><summary class="btn">Move selected</summary><div data-bulk-panel></div></details>
+        <details class="bulk-move-picker" data-bulk-options="/issues/{{.Data.Project.Key}}/bulk/options/transition"><summary class="btn">Transition selected</summary><div data-bulk-panel></div></details>
+        <details class="bulk-move-picker bulk-edit-picker" data-bulk-options="/issues/{{.Data.Project.Key}}/bulk/options/edit"><summary class="btn">Edit selected</summary><div data-bulk-panel></div></details>
+        <details class="bulk-move-picker bulk-automation-picker" data-bulk-options="/issues/{{.Data.Project.Key}}/bulk/options/automation"><summary class="btn">Run automation</summary><div data-bulk-panel></div></details>
+        <button class="btn" type="submit" formaction="/issues/{{.Data.Project.Key}}/bulk/watch">Watch selected</button>
+        <button class="btn" type="submit" formaction="/issues/{{.Data.Project.Key}}/bulk/unwatch">Unwatch selected</button>
+        <button class="btn btn-danger" type="submit" hx-confirm="Delete the selected work items? This cannot be undone.">Delete selected</button>
+        <label class="bulk-notification"><input type="checkbox" name="sendNotification" value="true" checked> Notify watchers</label>
+      </div>
+    </section>
+    {{end}}
     <p class="sr-only" id="navigator-keyboard-help">Use J or Down Arrow for the next issue, K or Up Arrow for the previous issue, and O or Enter to open the selected issue.</p>
     <div class="navigator-workbench" data-navigator tabindex="0" aria-label="Issue search results and preview" aria-describedby="navigator-keyboard-help">
     <div class="issue-table-wrap"><table class="issue-list">
@@ -602,6 +620,23 @@
   <div id="sync-banner" class="sync-banner" role="status" aria-live="polite" aria-atomic="true" hidden></div>
 </body>
 </html>
+{{end}}
+
+{{define "bulk_move_options"}}
+<label>Destination project<select name="project" data-move-destination>{{range .Destinations}}<option value="{{.Key}}" {{if eq .Key $.Destination.Key}}selected{{end}}>{{.Key}} · {{.Name}}</option>{{end}}</select></label>
+{{if .Types}}
+<label>Work type<select name="issueType" data-move-type>{{range .Types}}<option value="{{.JiraID}}" {{if .Subtask}}data-subtask{{end}}>{{.Name}}</option>{{end}}</select></label>
+<label data-move-parent hidden>Parent key<input name="parent" placeholder="{{.Destination.Key}}-123" disabled></label>
+<button class="btn btn-primary" type="submit" formaction="/issues/{{.Project.Key}}/bulk/move" hx-confirm="Move the selected work items?">Start move</button>
+{{else}}<p class="muted" role="status">There are no work types in this project.</p>{{end}}
+{{end}}
+
+{{define "bulk_automation_options"}}
+{{if .Rules}}<p class="muted">Run a rule on up to 50 selected work items.</p>
+{{$key := .Project.Key}}{{range .Rules}}<fieldset class="bulk-automation-rule"><legend>{{.Name}}</legend>
+{{$rule := .}}{{range .Prompts}}<label for="bulk-input-{{$rule.UUID}}-{{.VariableName}}">{{.DisplayName}}{{if .Required}} <span class="muted">(required)</span>{{end}}</label><input id="bulk-input-{{$rule.UUID}}-{{.VariableName}}" name="input_{{$rule.UUID}}_{{.VariableName}}" {{if eq .InputType "NUMBER"}}type="number"{{else if eq .InputType "DATE"}}type="date"{{end}}>{{end}}
+<button class="btn btn-primary" type="submit" name="rule" value="{{.UUID}}" formaction="/issues/{{$key}}/bulk/automation" hx-confirm="Run this rule on the selected work items?">Run {{.Name}}</button>
+</fieldset>{{end}}{{else}}<p class="muted" role="status">No manual rules apply to this project.</p>{{end}}
 {{end}}
 
 {{define "bulk_edit_options"}}

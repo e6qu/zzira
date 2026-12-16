@@ -44,6 +44,10 @@ test('wiki live docs, stars, owners, Smart Link cards and archived whiteboards',
   await expect(page.getByRole('button', { name: 'Starred', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.goto('/wiki');
   await expect(page.getByRole('region', { name: 'Starred' }).getByRole('link', { name: live, exact: true })).toBeVisible();
+  const recent = page.getByRole('region', { name: 'Recently viewed' }).getByRole('link', { name: live, exact: true });
+  await expect(recent).toHaveCount(1);
+  await recent.click();
+  await expect(page).toHaveURL(liveURL);
 
   // Ownership moves to another member and the page says who owns it.
   await page.goto(liveURL);

@@ -216,6 +216,9 @@ work item in the preview. A newer selection cancels the previous load. A load
 that takes longer than 15 seconds or fails shows an error and lets you select
 the item again to retry. The previous preview remains during a temporary
 failure; an access denial clears it.
+Once the preview loads, its key is saved in the address. Reloading or
+returning to that address restores the preview if the work item is still on
+the current page of results.
 
 ## Gaps
 

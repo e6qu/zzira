@@ -125,6 +125,39 @@ test('create, configure, share, refresh, copy and delete a dashboard', async ({ 
   expect((await page.request.get(`/rest/api/3/dashboard/${id}`)).status()).toBe(404);
 });
 
+test('workload pie chart shows estimates and logged time by assignee', async ({ page, request }) => {
+  const headers = { Authorization: apiAuthHeader() };
+  const me = await (await request.get('/rest/api/3/myself', { headers })).json();
+  const created = await request.post('/rest/api/3/issue', { headers, data: { fields: {
+    project: { key: 'ZZ' }, summary: `Dashboard workload ${Date.now()}`, issuetype: { name: 'Task' },
+    assignee: { accountId: me.accountId }, timetracking: { originalEstimate: '4h', remainingEstimate: '3h' },
+  } } });
+  expect(created.status()).toBe(201);
+  const { key } = await created.json();
+  const log = await request.post(`/rest/api/3/issue/${key}/worklog?adjustEstimate=leave`, { headers, data: { timeSpent: '1h' } });
+  expect(log.status()).toBe(201);
+  await login(page);
+  await page.goto('/dashboards');
+  await page.getByLabel('Dashboard name', { exact: true }).fill(`Workload ${Date.now()}`);
+  await page.getByRole('button', { name: 'Create dashboard', exact: true }).click();
+  await page.getByRole('button', { name: 'Add Workload pie chart', exact: true }).click();
+  await page.getByLabel('JQL query').fill(`key = ${key}`);
+  await page.getByLabel('Measure', { exact: true }).selectOption('original');
+  await page.getByRole('button', { name: 'Save gadget query' }).click();
+  const estimates = page.getByRole('table', { name: 'Original estimate by assignee' });
+  await expect(estimates.getByRole('row', { name: /Demo User/ })).toContainText('4h');
+  await expect(page.locator('.gadget-workload .gadget-pie')).toBeVisible();
+  await page.getByRole('link', { name: 'Configure Workload pie chart', exact: true }).click();
+  await page.getByLabel('Measure', { exact: true }).selectOption('remaining');
+  await page.getByRole('button', { name: 'Save gadget query' }).click();
+  await expect(page.getByRole('table', { name: 'Remaining estimate by assignee' })).toContainText('3h');
+  await page.getByRole('link', { name: 'Configure Workload pie chart', exact: true }).click();
+  await page.getByLabel('Measure', { exact: true }).selectOption('spent');
+  await page.getByRole('button', { name: 'Save gadget query' }).click();
+  await expect(page.getByRole('table', { name: 'Time spent by assignee' })).toContainText('1h');
+  await accessible(page);
+});
+
 test('a team shows dashboards as a wallboard and a slide show', async ({ page }) => {
   await login(page);
   const auth = { Authorization: apiAuthHeader(), 'Content-Type': 'application/json' };

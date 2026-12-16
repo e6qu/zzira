@@ -107,6 +107,12 @@ func (s *Store) DashboardGadgetResults(ctx context.Context, ws, user, id string,
 	args = append(args, user)
 	where += " AND " + VisibleIssuePredicate("i", fmt.Sprintf("$%d", len(args)))
 	switch g.ModuleKey {
+	case "com.zzira:workload-pie":
+		if out.Config.WorkloadMeasure == "" {
+			out.Config.WorkloadMeasure = "original"
+		}
+		out.Counts, out.Total, err = s.gadgetWorkload(ctx, out.Config.WorkloadMeasure, where, args)
+		return out, err
 	case "com.zzira:activity-stream":
 		out.Activity, err = s.activityStream(ctx, ws, user, where, args, out.Config.Limit)
 		return out, err
@@ -117,17 +123,22 @@ func (s *Store) DashboardGadgetResults(ctx context.Context, ws, user, id string,
 		out.Bubbles, err = s.bubbleChart(ctx, where, args, out.Config.Limit)
 		return out, err
 	}
-	// The total counts each work item once, even when it carries several labels.
-	if err = s.Pool.QueryRow(ctx, `SELECT count(*) `+searchJoin+` WHERE `+where, args...).Scan(&out.Total); err != nil {
-		return out, err
-	}
 	x := gadgetGroupSQL[out.Config.GroupBy]
 	from := searchJoin
-	if out.Config.GroupBy == "labels" || (g.ModuleKey == "com.zzira:two-dimensional-statistics" && out.Config.YGroupBy == "labels") {
+	labels := out.Config.GroupBy == "labels" || (g.ModuleKey == "com.zzira:two-dimensional-statistics" && out.Config.YGroupBy == "labels")
+	if labels {
+		// The grouped result can count work under several labels. Only those
+		// charts need a separate count of unique work items.
+		if err = s.Pool.QueryRow(ctx, `SELECT count(*) `+searchJoin+` WHERE `+where, args...).Scan(&out.Total); err != nil {
+			return out, err
+		}
 		from += gadgetLabelJoin
 	}
 	if g.ModuleKey == "com.zzira:two-dimensional-statistics" {
 		out.Grid, err = s.gadgetGrid(ctx, `SELECT `+x+`,`+gadgetGroupSQL[out.Config.YGroupBy]+`,count(*) `+from+` WHERE `+where+` GROUP BY 1,2`, args, out.Config.Limit)
+		if err == nil && !labels {
+			out.Total = out.Grid.Total
+		}
 		return out, err
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT `+x+`,count(*) `+from+` WHERE `+where+` GROUP BY 1 ORDER BY 2 DESC,1`, args...)
@@ -141,8 +152,45 @@ func (s *Store) DashboardGadgetResults(ctx context.Context, ws, user, id string,
 			return out, err
 		}
 		out.Counts = append(out.Counts, count)
+		if !labels {
+			out.Total += count.Count
+		}
 	}
 	return out, rows.Err()
+}
+
+// gadgetWorkload groups seconds for visible matching work by assignee.
+// Time comes from the work item's own fields and logs, so subtasks included
+// in the query are each counted once.
+func (s *Store) gadgetWorkload(ctx context.Context, measure, where string, args []any) ([]GadgetCount, int, error) {
+	seconds := "i.original_estimate_seconds"
+	switch measure {
+	case "remaining":
+		seconds = "i.remaining_estimate_seconds"
+	case "spent":
+		seconds = "(SELECT sum(w.time_spent_seconds) FROM worklogs w WHERE w.issue_id=i.id)"
+	}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT COALESCE(a.display_name,'Unassigned'), COALESCE(sum(`+seconds+`),0)::bigint
+		`+searchJoin+` WHERE `+where+`
+		GROUP BY i.assignee_id,a.display_name ORDER BY 2 DESC,1,i.assignee_id`, args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	counts := []GadgetCount{}
+	total := 0
+	for rows.Next() {
+		var count GadgetCount
+		if err := rows.Scan(&count.Name, &count.Count); err != nil {
+			return nil, 0, err
+		}
+		if count.Count > 0 {
+			counts = append(counts, count)
+			total += count.Count
+		}
+	}
+	return counts, total, rows.Err()
 }
 
 // gadgetGroupSQL is what each chart grouping counts work by, with the names

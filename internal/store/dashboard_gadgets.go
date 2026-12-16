@@ -191,6 +191,9 @@ func (s *Store) DeleteDashboardGadget(ctx context.Context, ws, user, id string, 
 	return tx.Commit(ctx)
 }
 func NormalizeGadgetConfig(c *models.GadgetConfig) error {
+	if c.WorkloadMeasure != "" && c.WorkloadLabel() == "" {
+		return fmt.Errorf("%w: choose original estimate, remaining estimate or time spent", ErrDashboardValidation)
+	}
 	if c.GroupBy == "" {
 		c.GroupBy = "status"
 	}

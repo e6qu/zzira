@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Upgrade a database the way a deploy does: the base build migrates it and
-# builds the demo company, then this checkout's build migrates the same
-# database and builds the company over it twice. A migration that cannot run
+# builds its demo company, then this checkout's build migrates the same
+# database and applies its own demo over it twice. A migration that cannot run
 # over the previous schema, or a demo that cannot run over what the previous
 # build (or itself) left behind, fails here instead of on a deploy.
 #
@@ -43,10 +43,10 @@ step() {
 }
 
 step "base ($base): migrate" "$work/zzira-base" -mode=migrate
-step "base: build the demo company" "$work/zzira-base" -mode=demo
+step "base: build the demo company" "$work/zzira-base" -mode=demo -scenario="$work/base/demo/company.json"
 step "head: migrate the base's schema" "$work/zzira-head" -mode=migrate
-step "head: build the demo company over the base's" "$work/zzira-head" -mode=demo
-step "head: build it again over its own" "$work/zzira-head" -mode=demo
+step "head: build the demo company over the base's" "$work/zzira-head" -mode=demo -scenario="$root/demo/company.json"
+step "head: build it again over its own" "$work/zzira-head" -mode=demo -scenario="$root/demo/company.json"
 
 # A re-run finds a sprint by its name on its board; two of one name are what
 # made the demo reopen a closed sprint.

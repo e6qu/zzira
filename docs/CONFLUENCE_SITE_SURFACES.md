@@ -51,6 +51,14 @@ API surfaces that have no doc of their own. For status, see
 | Data classification (shared with Jira) | [CLASSIFICATION_LEVELS.md](CLASSIFICATION_LEVELS.md) |
 | Forge and Connect apps | [APPS.md](APPS.md) |
 
+## Wiki home
+
+**Recently viewed** lists up to eight distinct pages and blog posts opened in
+the last 30 days, newest visit first. **Starred** keeps current pages and blog
+posts together, newest star first. Both sections reflect the reader's current
+space and content permissions. The home page requests current activity each
+time and is excluded from the offline page cache.
+
 ## Whiteboards
 
 A whiteboard is a node in the [content tree](CONTENT_TREE.md). The v2 API
@@ -72,9 +80,12 @@ The canvas is edited only in the browser, at
 - **Routes.** `POST …/objects`, `…/objects/{object}` and `…/objects/{object}/delete`
   add, update and delete objects. `POST …/connectors` and
   `…/connectors/{connector}/delete` add and delete connectors.
-- **Rendering.** The page draws the canvas as an SVG with a 1400 × 800
-  viewBox. The same objects and connectors are also listed as accessible
-  forms.
+- **Rendering.** The SVG starts at 1400 × 800 and expands to include objects
+  placed farther out. The same objects and connectors appear in accessible forms.
+- **Navigation.** Readers and editors can zoom in, zoom out, return to 100%,
+  or fit the board in the viewport. Turn on **Pan** to drag the canvas. The
+  viewport also supports ordinary scrolling. With the canvas focused, use
+  Control or Command with +, −, or 0, and Control or Command with Shift+1 to fit.
 - **Moving an object.** An object is dragged on the canvas and the move is
   saved as it is let go, through the same route the form below posts to; a
   connector drawn to it follows while it moves, and a move that cannot be

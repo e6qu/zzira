@@ -40,6 +40,7 @@ When a share is revoked, the person's rendered gadgets are cleared on their next
 | Filter results | `com.zzira:filter-results` | Work items matching JQL or a saved filter |
 | Issue statistics | `com.zzira:issue-statistics` | Counts by one grouping |
 | Pie chart | `com.zzira:pie-chart` | Counts by one grouping, with a data table |
+| Workload pie chart | `com.zzira:workload-pie` | Original estimate, remaining estimate or time spent by assignee |
 | Heat map | `com.zzira:heat-map` | Counts by one grouping, each value sized by its share |
 | Two dimensional filter statistics | `com.zzira:two-dimensional-statistics` | Counts by one grouping across and another down, with totals |
 | Assigned to me | `com.zzira:assigned-to-me` | Adds `assignee = currentUser()` |
@@ -68,7 +69,18 @@ When a share is revoked, the person's rendered gadgets are cleared on their next
 - Groupings can be status, priority, work type, assignee, reporter, resolution, project or label.
 - Chart totals include all permitted matching work, not just the listed results.
 - A work item with several labels is counted under each label, but only once in the total.
+- A pie grouped by label divides the ring by all label memberships so its slices match the group counts.
 - Two dimensional statistics show the largest rows, up to the result limit.
+
+**Workload pie chart**
+- Uses direct JQL or a saved filter and defaults to original estimate. Choose
+  remaining estimate or time spent under **Measure**.
+- Includes positive times for matching work the viewer can see and groups
+  unassigned work separately. Time spent comes from each item's worklogs.
+  Subtasks contribute when they match the filter.
+- The table lists every assignee with their time and share. The ring groups
+  smaller slices when it has more than eight assignees. Subscription emails
+  include the total and the leading assignees.
 
 **Activity stream**
 - Lists only work the viewer can see.

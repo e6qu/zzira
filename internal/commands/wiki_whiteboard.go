@@ -18,7 +18,7 @@ func (s *Service) SaveWikiWhiteboardObject(ctx context.Context, ws, actor, white
 	if utf8.RuneCountInString(object.Title) > 255 || utf8.RuneCountInString(object.Body) > 10000 || (object.Title == "" && object.Body == "") {
 		return nil, fmt.Errorf("%w: an object needs bounded title or body text", store.ErrWikiValidation)
 	}
-	if object.X < 0 || object.X > 5000 || object.Y < 0 || object.Y > 5000 || object.Width < 80 || object.Width > 1200 || object.Height < 60 || object.Height > 1200 {
+	if object.X < 0 || object.X > models.WikiWhiteboardMaxCoordinate || object.Y < 0 || object.Y > models.WikiWhiteboardMaxCoordinate || object.Width < 80 || object.Width > 1200 || object.Height < 60 || object.Height > 1200 {
 		return nil, fmt.Errorf("%w: object position or size is outside the canvas", store.ErrWikiValidation)
 	}
 	return s.Store.SaveWikiWhiteboardObject(ctx, ws, actor, whiteboardID, object)

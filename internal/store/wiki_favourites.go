@@ -126,6 +126,31 @@ func (s *Store) IsWikiBlogPostFavourite(ctx context.Context, ws, user, id string
 	return s.isFavouriteRelation(ctx, ws, user, id)
 }
 
+// WikiStarredContent lists home-page links without reading page or blog bodies.
+func (s *Store) WikiStarredContent(ctx context.Context, ws, user string) ([]WikiHomeLink, error) {
+	rows, err := s.Pool.Query(ctx, `
+		WITH starred AS (
+			SELECT target_key, created_at FROM wiki_relations
+			WHERE workspace_id=$1 AND source_key=$2 AND source_type='user'
+			  AND target_type='content' AND name='favourite'
+		)
+		SELECT id, space_id, title, name, kind FROM (
+			SELECT p.id::text AS id, s.id::text AS space_id, p.title, s.name,
+			       'page' AS kind, f.created_at
+			FROM starred f JOIN wiki_pages p ON p.id::text=f.target_key
+			JOIN wiki_spaces s ON s.id=p.space_id
+			WHERE s.workspace_id=$1 AND s.status='current' AND p.status='current'
+			  AND `+wikiSpaceVisible+` AND `+wikiPageVisible+`
+			UNION ALL
+			SELECT b.id::text,s.id::text,b.title,s.name,'blogpost',f.created_at
+			FROM starred f JOIN wiki_blog_posts b ON b.id::text=f.target_key
+			JOIN wiki_spaces s ON s.id=b.space_id
+			WHERE s.workspace_id=$1 AND s.status='current' AND b.status='current'
+			  AND `+wikiSpaceVisible+` AND `+wikiBlogPostVisible+`
+		) links ORDER BY created_at DESC, kind, id`, ws, user)
+	return wikiHomeLinks(rows, err)
+}
+
 // WikiFavouriteBlogPosts lists the current blog posts a reader starred.
 func (s *Store) WikiFavouriteBlogPosts(ctx context.Context, ws, user string) ([]*models.WikiBlogPost, error) {
 	rows, err := s.Pool.Query(ctx, wikiBlogPostSelect+` JOIN wiki_relations f ON f.target_key=b.id::text AND f.name='favourite'
