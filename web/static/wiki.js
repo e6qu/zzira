@@ -389,6 +389,9 @@ const liveCursorLayer = () => {
 };
 
 const startLiveEditing = (status, text, form) => {
+  const version = form.querySelector('input[name=version]');
+  const blogTitle = form.querySelector('#wiki-blog-title');
+  let publishedTitle = blogTitle?.value;
   let session = '';
   let revision = -1;
   let synced = null;
@@ -493,9 +496,11 @@ const startLiveEditing = (status, text, form) => {
       }, request);
       if (stopped) return;
       const current = text.get();
+      const nextVersion = state.version + 1;
+      const publishedMeanwhile = version && nextVersion > Number(version.value);
       if (typeof state.body === 'string') {
         // The whole document: this editor is new, restarted or far behind.
-        if (synced === null && current === initial && initial !== state.body) {
+        if (synced === null && current === initial && initial !== state.body && !publishedMeanwhile) {
           // The page opened with text of its own, such as a save the server
           // refused, so that text is kept and shared as this editor's change.
           synced = state.body;
@@ -518,8 +523,11 @@ const startLiveEditing = (status, text, form) => {
       drawCursors();
       // Publishing saves the version after the one the session started from,
       // which moves on when someone else publishes meanwhile.
-      const version = form.querySelector('input[name=version]');
-      if (version && state.version) version.value = String(state.version + 1);
+      if (blogTitle && publishedMeanwhile) {
+        if (blogTitle.value === publishedTitle) blogTitle.value = state.title;
+        publishedTitle = state.title;
+      }
+      if (version && state.version) version.value = String(nextVersion);
       if (offline || status.hidden) say('Live editing is on: changes merge with everyone editing this page as you type.');
       offline = false;
       if (liveDiff(synced, text.get())) window.setTimeout(sync, 50);

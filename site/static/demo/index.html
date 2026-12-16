@@ -9,21 +9,26 @@
   <script type="module" src="./guide.mjs"></script>
 </head>
 <body class="demo-page">
-  <header class="site-header">
-    <a class="wordmark" href="../"><img src="../mark.svg" width="32" height="32" alt=""> ZZIRA</a>
-    <nav aria-label="Site">
-      <a href="./" aria-current="page">Demo</a><a href="../compare/">Compare</a><a href="../storybook/">Storybook</a>
-    </nav>
+  <header class="tour-bar">
+    <a class="tour-home" href="../" aria-label="ZZIRA home"><img src="../mark.svg" width="26" height="26" alt=""></a>
+    <h1>Northwind demo</h1>
+    <div class="tour-controls" role="group" aria-label="Demo controls">
+      <button id="previous" type="button" aria-label="Previous step" title="Previous step">‹</button>
+      <select id="tour-scene" aria-label="Demo step"></select>
+      <button id="next" type="button" aria-label="Next step" title="Next step">›</button>
+      <button id="reset" type="button" aria-label="Reset" title="Reset the current step">↻</button>
+    </div>
+    <button type="button" popovertarget="tour-help" aria-label="Demo help" title="Demo help">?</button>
   </header>
+  <section id="tour-help" popover aria-labelledby="tour-help-heading">
+    <h2 id="tour-help-heading">Demo guide</h2>
+    <p id="tour-hint" aria-live="polite"></p>
+    <p>Reset restores the current screen to its starting state.</p>
+    <nav aria-label="Site">
+      <a href="../compare/">Compare</a><a href="../storybook/">Storybook</a>
+    </nav>
+  </section>
   <main class="tour">
-    <div class="tour-intro">
-      <div><h1>Explore Northwind</h1><p>A sample workspace you can try in your browser. Reset returns the current screen to its starting state.</p></div>
-      <label for="tour-scene">Demo step <select id="tour-scene"></select></label>
-    </div>
-    <div class="tour-controls">
-      <p id="tour-hint" aria-live="polite"></p>
-      <div><button id="reset" type="button">Reset</button><button id="previous" type="button">Previous</button><button id="next" type="button">Next</button></div>
-    </div>
     <iframe id="workspace" title="ZZIRA demo" sandbox="allow-scripts allow-same-origin"></iframe>
     <noscript><p>The interactive demo needs JavaScript. <a href="../">See screenshots</a>.</p></noscript>
   </main>

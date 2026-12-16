@@ -405,55 +405,61 @@ func (r *FilterSubscriptionRunner) execute(ctx context.Context, run *claimedFilt
 	if err != nil {
 		return 0, err
 	}
-	compiled := jql.CompileAt(query, run.UserID, resolver, 2)
-	if compiled.Err != nil {
-		return 0, compiled.Err
-	}
-	issues, total, err := r.Store.Search(ctx, run.WorkspaceID, run.UserID, compiled, 100, 0)
-	if err != nil {
-		return 0, err
-	}
-	// Jira does not email a filter that matched nothing unless it was told to.
-	if total == 0 && !run.EmailWhenEmpty {
-		return 0, nil
-	}
 	recipients := run.Recipients
 	if run.GroupID != "" {
 		// A group subscription reaches the group's active members, read when
 		// the mail is sent rather than when it was scheduled.
 		members, memberErr := r.Store.groupSubscriptionRecipients(ctx, run.WorkspaceID, run.GroupID)
 		if memberErr != nil {
-			return total, memberErr
+			return 0, memberErr
 		}
 		recipients = members
-	}
-	if len(recipients) == 0 {
+	} else if len(recipients) == 0 {
 		recipients = []string{run.UserID}
 	}
-	if run.GroupID != "" && len(recipients) == 1 && recipients[0] == run.UserID {
-		// An empty group is not a reason to email its owner instead.
-		return total, nil
+	search := func(account string) ([]*models.Issue, int, error) {
+		compiled := jql.CompileAt(query, account, resolver, 2)
+		if compiled.Err != nil {
+			return nil, 0, compiled.Err
+		}
+		return r.Store.Search(ctx, run.WorkspaceID, account, compiled, 100, 0)
 	}
-	lines := []string{fmt.Sprintf("%d work items match %s.", total, run.FilterName), ""}
-	for _, issue := range issues {
-		lines = append(lines, issue.Key+"  "+issue.Summary+"  "+strings.TrimRight(r.BaseURL, "/")+"/browse/"+issue.Key)
-	}
-	if total > len(issues) {
-		lines = append(lines, "", fmt.Sprintf("Showing the first %d results.", len(issues)))
+	// The schedule's last result count is shown to the person who scheduled it.
+	ownerIssues, ownerTotal, err := search(run.UserID)
+	if err != nil {
+		return 0, err
 	}
 	subject := strings.NewReplacer("\r", " ", "\n", " ").Replace("ZZIRA filter: " + run.FilterName)
+	baseURL := strings.TrimRight(r.BaseURL, "/")
 	for _, id := range recipients {
 		var email string
 		err = r.Store.Pool.QueryRow(ctx, `SELECT u.email FROM users u JOIN memberships m ON m.user_id=u.id WHERE m.workspace_id=$1 AND u.id=$2 AND u.active`, run.WorkspaceID, id).Scan(&email)
 		if err != nil {
-			return total, fmt.Errorf("recipient %s is unavailable", id)
+			return ownerTotal, fmt.Errorf("recipient %s is unavailable", id)
+		}
+		issues, total := ownerIssues, ownerTotal
+		if id != run.UserID {
+			issues, total, err = search(id)
+			if err != nil {
+				return ownerTotal, err
+			}
+		}
+		if total == 0 && !run.EmailWhenEmpty {
+			continue
+		}
+		lines := []string{fmt.Sprintf("%d work items match %s.", total, run.FilterName), ""}
+		for _, issue := range issues {
+			lines = append(lines, issue.Key+"  "+issue.Summary+"  "+baseURL+"/browse/"+issue.Key)
+		}
+		if total > len(issues) {
+			lines = append(lines, "", fmt.Sprintf("Showing the first %d results.", len(issues)))
 		}
 		dedupe := fmt.Sprintf("filter-subscription:%d:%s", run.RunID, id)
 		if _, err = r.Store.Pool.Exec(ctx, `INSERT INTO email_outbox(workspace_id,recipient,subject,body,html_body,dedupe_key) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`, run.WorkspaceID, email, subject, strings.Join(lines, "\n"), filterSubscriptionHTML(run.FilterName, issues, total), dedupe); err != nil {
-			return total, err
+			return ownerTotal, err
 		}
 	}
-	return total, nil
+	return ownerTotal, nil
 }
 
 func (r *FilterSubscriptionRunner) finish(ctx context.Context, run *claimedFilterSubscription, count int, runErr error) error {

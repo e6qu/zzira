@@ -220,8 +220,104 @@ test('people editing the same blog post keep each other\'s changes as they type'
   await expect(ana.locator('.wiki-remote-caret').filter({ hasText: /demo/i })).toHaveCount(1, { timeout: 10_000 });
   await accessible(ana);
 
+  await demo.getByLabel('Title', { exact: true }).fill(`Published ${stamp}`);
   await demo.getByRole('button', { name: 'Save blog post', exact: true }).click();
   await expect(demo).toHaveURL(new RegExp(`${postURL}$`));
   await expect(demo.locator('main')).toContainText('Draft: Notes. Approved.');
+  await expect(ana.getByLabel('Title', { exact: true })).toHaveValue(`Published ${stamp}`);
+});
+
+test('a stale blog save keeps the newer post and history can restore an earlier version', async ({ browser, request }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const page = await context.newPage();
+  await login(page, 'demo@zzira.dev', 'demo1234');
+  const headers = { Authorization: apiAuthHeader(), 'X-Atlassian-Token': 'no-check' };
+  const space = await request.post('/wiki/api/v2/spaces', {
+    headers,
+    data: { name: 'Blog versions', key: `BV${Date.now().toString(36).toUpperCase()}` },
+  });
+  expect(space.status(), await space.text()).toBe(201);
+  const spaceID = (await space.json()).id;
+  const storage = (value: string) => ({ representation: 'storage', value });
+  const created = await request.post('/wiki/api/v2/blogposts', {
+    headers,
+    data: { spaceId: spaceID, status: 'current', title: 'Versioned update', body: storage('<p>First version.</p>') },
+  });
+  expect(created.status(), await created.text()).toBe(200);
+  const { id } = await created.json();
+  const postURL = `/wiki/spaces/${spaceID}/blogposts/${id}`;
+  await page.goto(`${postURL}?edit=true`);
+  const body = page.getByLabel('Content', { exact: true });
+  await body.fill('<p>My unsaved version.</p>');
+  const updated = await request.put(`/wiki/api/v2/blogposts/${id}`, {
+    headers,
+    data: { id, spaceId: spaceID, status: 'current', title: 'Newer update', body: storage('<p>Newer published version.</p>'), version: { number: 2 } },
+  });
+  expect(updated.status(), await updated.text()).toBe(200);
+
+  const saved = page.waitForResponse(response => response.request().method() === 'POST' && response.url() === page.url());
+  await page.getByRole('button', { name: 'Save blog post', exact: true }).click();
+  expect((await saved).status()).toBe(409);
+  await expect(page.getByRole('alert')).toContainText('the blog post changed');
+  await expect(body).toHaveValue('<p>My unsaved version.</p>');
+  const [latest] = await Promise.all([
+    context.waitForEvent('page'),
+    page.getByRole('link', { name: 'Open the latest version in a new tab' }).click(),
+  ]);
+  await expect(latest.getByLabel('Content', { exact: true })).toHaveValue('<p>Newer published version.</p>');
+  await latest.getByRole('link', { name: 'Cancel', exact: true }).click();
+  await latest.getByText('Blog post history', { exact: true }).click();
+  await latest.getByRole('link', { name: 'Version 1', exact: true }).click();
+  const content = latest.getByRole('article', { name: 'Blog post content' });
+  await expect(content).toContainText('First version.');
+  await latest.getByText('Restore this version', { exact: true }).click();
+  await latest.getByRole('button', { name: 'Confirm restore' }).click();
+  await expect(latest).toHaveURL(new RegExp(`${postURL}$`));
+  await expect(latest.getByRole('heading', { name: 'Versioned update' })).toBeVisible();
+  await expect(content).toContainText('First version.');
+  await latest.getByText('Blog post history', { exact: true }).click();
+  await expect(latest.locator('.wiki-history')).toContainText('Restored version 1');
+  await latest.getByRole('link', { name: 'Version 2', exact: true }).click();
+  await expect(content).toContainText('Newer published version.');
+  await context.close();
+});
+
+test('a space viewer can read and star a blog post with read-only controls', async ({ page, request }) => {
+  const headers = { Authorization: apiAuthHeader(), 'X-Atlassian-Token': 'no-check' };
+  const space = await request.post('/wiki/api/v2/spaces', {
+    headers,
+    data: {
+      name: 'Read-only blog',
+      key: `BR${Date.now().toString(36).toUpperCase()}`,
+      roleAssignments: [
+        { roleId: 'system-admin', principal: { principalType: 'ACCESS_CLASS', principalId: 'all-product-admins' } },
+        { roleId: 'system-viewer', principal: { principalType: 'ACCESS_CLASS', principalId: 'authenticated-users' } },
+      ],
+    },
+  });
+  expect(space.status(), await space.text()).toBe(201);
+  const spaceID = (await space.json()).id;
+  const created = await request.post('/wiki/api/v2/blogposts', {
+    headers,
+    data: { spaceId: spaceID, status: 'current', title: 'Release notes', body: { representation: 'storage', value: '<p>Read the release notes.</p>' } },
+  });
+  expect(created.status(), await created.text()).toBe(200);
+  const { id } = await created.json();
+  const spaceURL = `/wiki/spaces/${spaceID}`;
+  const postURL = `${spaceURL}/blogposts/${id}`;
+  await login(page, 'ana@zzira.dev', 'ana12345');
+  await page.goto(spaceURL);
+  await expect(page.getByRole('link', { name: 'Write blog post' })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Release notes' }).click();
+  await expect(page.getByRole('article', { name: 'Blog post content' })).toContainText('Read the release notes.');
+  await expect(page.getByRole('link', { name: 'Edit post' })).toHaveCount(0);
+  await expect(page.getByText('Move to trash', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Attach a file', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Add label')).toHaveCount(0);
+  await expect(page.getByLabel('Add a comment')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Star', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Starred', exact: true })).toBeVisible();
+  expect((await page.goto(`${postURL}?edit=true`))?.status()).toBe(403);
+  expect((await page.goto(`${spaceURL}/blogposts/new`))?.status()).toBe(403);
 });
 

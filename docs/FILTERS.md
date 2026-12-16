@@ -48,17 +48,19 @@ All 19 Jira Cloud filter and filter-sharing operations under
   permissions.
 - **Audit.** Create, update, delete, share changes and owner transfer write
   organization audit events without the JQL.
-- **Subscriptions.** Anyone who can see a filter schedules email results from
-  it -- daily, weekly (Monday) or on a cron expression, in an IANA time zone --
-  to up to 50 active workspace members, and stops their own schedule whoever
-  owns the filter. A subscription can name a group instead of people, which
+- **Subscriptions.** Anyone who can see a filter can schedule its results for
+  up to 50 active workspace members and stop schedules they create. Choose
+  daily, weekdays, a day of the week, the first of each month or a cron
+  expression, with an IANA time zone. Personal schedules default to the
+  person setting them up. A subscription can name a group instead of people, which
   needs the **Manage group filter subscriptions** global permission and reaches
   the group's active members as they are when the mail is sent. A filter that
   matches nothing is not emailed unless the subscription asked for it, as in
   Jira. A runner claims due runs (recovering stale claims), evaluates the
   JQL with each recipient's permissions, deduplicates per recipient through
-  the outbox, retries delivery, and records result counts and errors. Emails
-  link directly to work items.
+  the outbox, retries delivery, and records result counts and errors. The last
+  result count reflects the subscriber's own view. Emails link directly to
+  work items.
 
 - **Sharing.** Sharing a filter with anyone beyond the people it names needs
   the **Create shared objects** global permission, which every workspace grants
@@ -88,8 +90,8 @@ All 19 Jira Cloud filter and filter-sharing operations under
 
 See [PLAN.md](../PLAN.md).
 
-- A subscription's schedule is a cron expression or one of two presets; Jira
-  offers a richer schedule builder.
+- Use an advanced cron expression to choose several custom weekdays or a
+  different day of the month.
 
 ## See also
 

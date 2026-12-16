@@ -8,15 +8,18 @@ import (
 // WikiSpaceHeldPermissions reports which of the space permissions this product
 // enforces the caller holds in a space they can see, through roles assigned to
 // them, their groups or an access class, through direct grants, or through a
-// space that says nothing about who may do what.
-func (s *Store) WikiSpaceHeldPermissions(ctx context.Context, ws, actor, spaceID string) (map[string]bool, error) {
-	catalogue := wikiSpacePermissionCatalogue()
-	columns := make([]string, len(catalogue))
-	for i, permission := range catalogue {
+// space that says nothing about who may do what. With no requested permissions
+// it returns the entire catalogue.
+func (s *Store) WikiSpaceHeldPermissions(ctx context.Context, ws, actor, spaceID string, permissions ...string) (map[string]bool, error) {
+	if len(permissions) == 0 {
+		permissions = wikiSpacePermissionCatalogue()
+	}
+	columns := make([]string, len(permissions))
+	for i, permission := range permissions {
 		columns[i] = wikiSpacePermissionAllowed(permission)
 	}
-	values := make([]bool, len(catalogue))
-	targets := make([]any, len(catalogue))
+	values := make([]bool, len(permissions))
+	targets := make([]any, len(permissions))
 	for i := range values {
 		targets[i] = &values[i]
 	}
@@ -25,8 +28,8 @@ func (s *Store) WikiSpaceHeldPermissions(ctx context.Context, ws, actor, spaceID
 	if err != nil {
 		return nil, err
 	}
-	held := make(map[string]bool, len(catalogue))
-	for i, permission := range catalogue {
+	held := make(map[string]bool, len(permissions))
+	for i, permission := range permissions {
 		held[permission] = values[i]
 	}
 	return held, nil

@@ -47,6 +47,12 @@ A blog post reads like a page:
 
 Blog posts are written flat or nested, as storage, `atlas_doc_format` or `wiki`, like pages. `GET /wiki/api/v2/blogposts` lists `current` by default and accepts `current`, `trashed` and `deleted`; `sort=id` compares ids numerically.
 
+In the browser, **Blog post history** links to earlier versions. An editor
+can restore a published version's title and body as a new version while
+keeping the existing history. If someone publishes while the editor is
+reviewing or editing a version, the server refuses a stale save. The edit
+form keeps the submitted text and links to the latest version for comparison.
+
 ## v1 labels on any content
 
 - `POST /wiki/rest/api/content/{id}/label` and `DELETE .../label` (or `.../label/{label}`) act on pages, blog posts and attachments, whichever the id names. A prefixed name such as `my:plan` removes that prefix's label.
@@ -56,6 +62,7 @@ Blog posts are written flat or nested, as storage, `atlas_doc_format` or `wiki`,
 
 - `internal/confluence/content_drafts_test.go`
 - `e2e/wiki_drafts_purge.spec.ts`
+- `e2e/wiki_live_editing.spec.ts`
 
 ## See also
 

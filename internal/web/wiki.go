@@ -42,6 +42,16 @@ type wikiData struct {
 	ParentContent                         []wikiMoveTarget
 	Page                                  *models.WikiPage
 	BlogPost                              *models.WikiBlogPost
+	BlogEditVersion                       int
+	BlogEditConflict                      bool
+	BlogHistoricalVersion                 *models.WikiBlogPost
+	CanCreateBlogPost                     bool
+	CanDeleteBlogPost                     bool
+	CanRestoreBlogPost                    bool
+	CanCreateBlogComment                  bool
+	CanCreateBlogAttachment               bool
+	CanUpdateBlogAttachment               bool
+	CanDeleteBlogAttachment               bool
 	Versions                              []models.WikiVersion
 	Comments                              []wikiCommentNode
 	InlineComments                        []wikiCommentNode
@@ -134,6 +144,7 @@ type wikiRestrictionOption struct {
 type wikiCommentNode struct {
 	Comment     *models.WikiFooterComment
 	Replies     []wikiCommentNode
+	CanReply    bool
 	CanManage   bool
 	NextVersion int
 	LikeCount   int
@@ -141,7 +152,7 @@ type wikiCommentNode struct {
 	Versions    []models.WikiFooterCommentVersion
 }
 
-func wikiCommentTree(comments []*models.WikiFooterComment, likes map[string][]string, versions map[string][]models.WikiFooterCommentVersion, userID string, admin bool) []wikiCommentNode {
+func wikiCommentTree(comments []*models.WikiFooterComment, likes map[string][]string, versions map[string][]models.WikiFooterCommentVersion, userID string, admin, canReply bool) []wikiCommentNode {
 	children := map[string][]*models.WikiFooterComment{}
 	for _, comment := range comments {
 		children[comment.ParentCommentID] = append(children[comment.ParentCommentID], comment)
@@ -157,7 +168,7 @@ func wikiCommentTree(comments []*models.WikiFooterComment, likes map[string][]st
 					break
 				}
 			}
-			nodes = append(nodes, wikiCommentNode{Comment: comment, Replies: branch(comment.ID), CanManage: admin || comment.AuthorID == userID, NextVersion: comment.Version.Number + 1, LikeCount: len(likes[comment.ID]), Liked: liked, Versions: versions[comment.ID]})
+			nodes = append(nodes, wikiCommentNode{Comment: comment, Replies: branch(comment.ID), CanReply: canReply, CanManage: admin || comment.AuthorID == userID, NextVersion: comment.Version.Number + 1, LikeCount: len(likes[comment.ID]), Liked: liked, Versions: versions[comment.ID]})
 		}
 		return nodes
 	}
@@ -396,7 +407,7 @@ func (h *Handler) WikiSpacePage(w http.ResponseWriter, r *http.Request) {
 			treeTargets = append(treeTargets, wikiMoveTarget{ID: row.ID, Label: wikiMoveTargetLabel(row)})
 		}
 	}
-	canEditTree, err := h.Store.CanCreateWikiPage(r.Context(), ws, user.ID, space.ID)
+	permissions, err := h.Store.WikiSpaceHeldPermissions(r.Context(), ws, user.ID, space.ID, "create/page", "create/blogpost")
 	if err != nil {
 		http.Error(w, "Could not load space permissions.", 500)
 		return
@@ -505,7 +516,7 @@ func (h *Handler) WikiSpacePage(w http.ResponseWriter, r *http.Request) {
 			grants = append(grants, view)
 		}
 	}
-	h.writeWorkspacePage(w, r, "page_wiki_space", user, ws, wikiData{ContentStateSettings: stateSettings, SpaceExports: exports, Space: space, ImportNotice: r.URL.Query().Get("importNotice"), Pages: filtered, BlogPosts: filteredBlogs, Folders: folders, SmartLinks: smartLinks, Databases: databases, Whiteboards: whiteboards, ContentTree: contentTree, TreeTitles: treeTitles, TreeTargets: treeTargets, CanEditTree: canEditTree, Query: query, Status: status, WatchingSpace: watching, CanAdmin: admin, CanManageSpace: canManageSpace, SpaceProperties: properties, SpaceRoles: roles, SpaceRoleAssignments: assignments, SpaceRoleUsers: roleUsers, SpaceRoleGroups: roleGroups, SpaceRoleNames: roleNames, SpaceRolePrincipalNames: principalNames, SpacePermissionCatalogue: catalogue, SpaceGrants: grants, ClassificationLevels: classLevels, ClassificationNames: classNames, PublishedClassification: classPublished}, "wiki", "")
+	h.writeWorkspacePage(w, r, "page_wiki_space", user, ws, wikiData{ContentStateSettings: stateSettings, SpaceExports: exports, Space: space, ImportNotice: r.URL.Query().Get("importNotice"), Pages: filtered, BlogPosts: filteredBlogs, Folders: folders, SmartLinks: smartLinks, Databases: databases, Whiteboards: whiteboards, ContentTree: contentTree, TreeTitles: treeTitles, TreeTargets: treeTargets, CanEditTree: permissions["create/page"], CanCreateBlogPost: permissions["create/blogpost"], Query: query, Status: status, WatchingSpace: watching, CanAdmin: admin, CanManageSpace: canManageSpace, SpaceProperties: properties, SpaceRoles: roles, SpaceRoleAssignments: assignments, SpaceRoleUsers: roleUsers, SpaceRoleGroups: roleGroups, SpaceRoleNames: roleNames, SpaceRolePrincipalNames: principalNames, SpacePermissionCatalogue: catalogue, SpaceGrants: grants, ClassificationLevels: classLevels, ClassificationNames: classNames, PublishedClassification: classPublished}, "wiki", "")
 }
 
 // WikiSpaceContentStateSettings saves whether the space's pages carry content
@@ -749,31 +760,111 @@ func (h *Handler) wikiBlogPost(w http.ResponseWriter, r *http.Request, creating 
 			http.NotFound(w, r)
 			return
 		}
+		if post.Status == "deleted" {
+			allowed, permissionErr := h.Store.CanAdministerWikiSpace(r.Context(), ws, user.ID, space.ID)
+			if permissionErr != nil {
+				http.Error(w, "Could not load space permissions.", http.StatusInternalServerError)
+				return
+			}
+			if !allowed {
+				http.NotFound(w, r)
+				return
+			}
+		}
 	}
-	editing := creating || r.URL.Query().Get("edit") == "true"
-	pageStatus := 200
-	errorMessage := ""
-	if r.Method == "POST" {
+	permissions, err := h.Store.WikiSpaceHeldPermissions(r.Context(), ws, user.ID, space.ID,
+		"create/blogpost", "update/blogpost", "delete/blogpost", "create/comment",
+		"create/attachment", "update/attachment", "delete/attachment")
+	if err != nil {
+		http.Error(w, "Could not load space permissions.", http.StatusInternalServerError)
+		return
+	}
+	editing := creating || r.URL.Query().Get("edit") == "true" || r.Method == http.MethodPost
+	active := post.Status == "current" || post.Status == "draft"
+	canEdit := active && permissions["update/blogpost"]
+	if creating {
+		canEdit = permissions["create/blogpost"]
+	}
+	if editing && !canEdit {
+		http.Error(w, "You do not have permission to edit this blog post.", http.StatusForbidden)
+		return
+	}
+	data := wikiData{Space: space, BlogPost: post, Editing: editing, CanEdit: canEdit,
+		BlogEditVersion:         post.Version.Number + 1,
+		CanDeleteBlogPost:       active && permissions["delete/blogpost"],
+		CanRestoreBlogPost:      post.Status == "trashed" && permissions["update/blogpost"],
+		CanCreateBlogComment:    permissions["create/comment"],
+		CanCreateBlogAttachment: permissions["create/attachment"],
+		CanUpdateBlogAttachment: permissions["update/attachment"],
+		CanDeleteBlogAttachment: permissions["delete/attachment"],
+	}
+	pageStatus := http.StatusOK
+	if version := r.URL.Query().Get("version"); !editing && version != "" {
+		number, parseErr := strconv.Atoi(version)
+		if parseErr != nil || number < 1 {
+			http.Error(w, "Choose a positive blog post version.", http.StatusBadRequest)
+			return
+		}
+		if number == post.Version.Number {
+			redirectLocal(w, r, "/wiki/spaces/"+space.ID+"/blogposts/"+post.ID)
+			return
+		}
+		data.BlogHistoricalVersion, err = h.Store.WikiBlogPostAtVersion(r.Context(), ws, user.ID, post.ID, number)
+		if err != nil {
+			status, message := wikiWebError(err)
+			http.Error(w, message, status)
+			return
+		}
+		h.writeWorkspacePage(w, r, "page_wiki_blogpost", user, ws, data, "wiki", "")
+		return
+	}
+	if r.Method == http.MethodPost {
 		if !parseForm(w, r) {
 			return
 		}
 		post.Title = r.PostFormValue("title")
 		post.Body = models.WikiBody{Representation: "storage", Value: r.PostFormValue("body")}
 		post.Status = r.PostFormValue("status")
+		if post.Status != "current" && post.Status != "draft" {
+			http.Error(w, "Choose Published or Draft as the blog post status.", http.StatusBadRequest)
+			return
+		}
 		post.Version.Message = r.PostFormValue("message")
 		post.Version.MinorEdit = r.PostFormValue("minorEdit") == "true"
 		if creating {
 			post.Private = r.PostFormValue("private") == "true"
 		} else {
-			post.Version.Number++
+			version, versionErr := strconv.Atoi(r.PostFormValue("version"))
+			if versionErr != nil || version < 2 {
+				http.Error(w, "Invalid blog post version.", http.StatusBadRequest)
+				return
+			}
+			post.Version.Number = version
+			data.BlogEditVersion = version
 		}
 		saved, saveErr := h.Commands.SaveWikiBlogPost(r.Context(), ws, user.ID, *post)
 		if saveErr == nil {
 			redirectLocal(w, r, "/wiki/spaces/"+space.ID+"/blogposts/"+saved.ID)
 			return
 		}
-		pageStatus, errorMessage = wikiWebError(saveErr)
-		editing = true
+		pageStatus, data.Error = wikiWebError(saveErr)
+		data.BlogEditConflict = errors.Is(saveErr, store.ErrWikiBlogPostConflict)
+	}
+	if editing {
+		data.MentionPeople, err = h.wikiMentions(r, ws, nil)
+		if err != nil {
+			http.Error(w, "Could not load people to mention.", http.StatusInternalServerError)
+			return
+		}
+		h.writeWorkspacePageStatus(w, r, "page_wiki_blogpost", user, ws, data, "wiki", "", pageStatus)
+		return
+	}
+	if post.Status == "trashed" {
+		data.CanPurge, err = h.Store.CanAdministerWikiSpace(r.Context(), ws, user.ID, space.ID)
+		if err != nil {
+			http.Error(w, "Could not load space permissions.", http.StatusInternalServerError)
+			return
+		}
 	}
 	versions := []models.WikiVersion{}
 	labels := []models.WikiLabel{}
@@ -823,8 +914,8 @@ func (h *Handler) wikiBlogPost(w http.ResponseWriter, r *http.Request, creating 
 					return
 				}
 			}
-			blogComments = wikiCommentTree(footerThread, footerLikes, footerVersions, user.ID, wikiAdmin)
-			blogInlineComments = wikiCommentTree(inlineThread, inlineLikes, inlineVersions, user.ID, wikiAdmin)
+			blogComments = wikiCommentTree(footerThread, footerLikes, footerVersions, user.ID, wikiAdmin, data.CanCreateBlogComment)
+			blogInlineComments = wikiCommentTree(inlineThread, inlineLikes, inlineVersions, user.ID, wikiAdmin, data.CanCreateBlogComment)
 			labels, err = h.Store.WikiBlogPostLabels(r.Context(), ws, user.ID, post.ID)
 			if err != nil {
 				http.Error(w, "Could not load blog post labels.", 500)
@@ -849,12 +940,10 @@ func (h *Handler) wikiBlogPost(w http.ResponseWriter, r *http.Request, creating 
 				http.Error(w, "Could not load blog post watch.", 500)
 				return
 			}
-			if !editing {
-				favourite, err = h.Store.IsWikiBlogPostFavourite(r.Context(), ws, user.ID, post.ID)
-				if err != nil {
-					http.Error(w, "Could not load blog post star.", 500)
-					return
-				}
+			favourite, err = h.Store.IsWikiBlogPostFavourite(r.Context(), ws, user.ID, post.ID)
+			if err != nil {
+				http.Error(w, "Could not load blog post star.", 500)
+				return
 			}
 			blogTasks, err = h.Store.WikiTasks(r.Context(), ws, user.ID, store.WikiTaskFilter{BlogPostIDs: []string{post.ID}, IncludeBlank: true})
 			if err != nil {
@@ -869,14 +958,10 @@ func (h *Handler) wikiBlogPost(w http.ResponseWriter, r *http.Request, creating 
 			}
 		}
 	}
-	if !editing && r.Method == http.MethodGet && post.ID != "" && post.Status == "current" {
+	if r.Method == http.MethodGet && post.ID != "" && post.Status == "current" {
 		h.recordWikiView(r, ws, user.ID, "blogpost", post.ID)
 	}
-	mentionBody := &post.Body
-	if editing {
-		mentionBody = nil
-	}
-	people, err := h.wikiMentions(r, ws, mentionBody, blogComments, blogInlineComments)
+	people, err := h.wikiMentions(r, ws, &post.Body, blogComments, blogInlineComments)
 	if err != nil {
 		http.Error(w, "Could not load people to mention.", 500)
 		return
@@ -898,7 +983,13 @@ func (h *Handler) wikiBlogPost(w http.ResponseWriter, r *http.Request, creating 
 			return
 		}
 	}
-	h.writeWorkspacePageStatus(w, r, "page_wiki_blogpost", user, ws, wikiData{Space: space, BlogPost: post, Versions: versions, Labels: labels, BlogProperties: properties, BlogLikeCount: likeCount, BlogLiked: liked, BlogFavourite: favourite, Attachments: attachments, Comments: blogComments, InlineComments: blogInlineComments, Editing: editing, CanEdit: true, Error: errorMessage, MentionPeople: people, WatchingBlogPost: watching, Tasks: blogTasks, ClassificationLevels: classLevels, ClassificationNames: classNames, PublishedClassification: classPublished, Redactions: redactions, CanRestoreRedactions: canRestoreRedactions}, "wiki", "", pageStatus)
+	data.Versions, data.Labels, data.BlogProperties = versions, labels, properties
+	data.BlogLikeCount, data.BlogLiked, data.BlogFavourite = likeCount, liked, favourite
+	data.Attachments, data.Comments, data.InlineComments = attachments, blogComments, blogInlineComments
+	data.MentionPeople, data.WatchingBlogPost, data.Tasks = people, watching, blogTasks
+	data.ClassificationLevels, data.ClassificationNames, data.PublishedClassification = classLevels, classNames, classPublished
+	data.Redactions, data.CanRestoreRedactions = redactions, canRestoreRedactions
+	h.writeWorkspacePageStatus(w, r, "page_wiki_blogpost", user, ws, data, "wiki", "", pageStatus)
 }
 
 func (h *Handler) wikiBlogForDiscussion(w http.ResponseWriter, r *http.Request, ws, userID string) (*models.WikiBlogPost, bool) {
@@ -1152,23 +1243,59 @@ func (h *Handler) WikiBlogPostLifecycle(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	action := r.PostFormValue("action")
-	if action == "purge" {
-		err = h.Commands.PurgeWikiBlogPost(r.Context(), ws, user.ID, post.ID)
-	} else {
-		post.Version.Number++
-		if action == "restore" {
-			post.Status, post.Version.Message = "current", "Restored"
-		} else {
-			post.Status, post.Version.Message = "trashed", "Moved to trash"
+	switch action {
+	case "restore-version":
+		number, numberErr := strconv.Atoi(r.PostFormValue("historicalVersion"))
+		version, versionErr := strconv.Atoi(r.PostFormValue("version"))
+		if numberErr != nil || number < 1 || versionErr != nil || number >= version-1 {
+			http.Error(w, "Choose an earlier blog post version.", http.StatusBadRequest)
+			return
 		}
+		if post.Status != "current" {
+			http.Error(w, "Only published blog posts can be restored to an earlier version.", http.StatusConflict)
+			return
+		}
+		historical, readErr := h.Store.WikiBlogPostAtVersion(r.Context(), ws, user.ID, post.ID, number)
+		if readErr != nil {
+			status, message := wikiWebError(readErr)
+			http.Error(w, message, status)
+			return
+		}
+		if historical.Status != "current" {
+			http.Error(w, "Choose a published blog post version.", http.StatusBadRequest)
+			return
+		}
+		post.Title, post.Body = historical.Title, historical.Body
+		post.Version = models.WikiVersion{Number: version, Message: fmt.Sprintf("Restored version %d", number)}
 		_, err = h.Commands.SaveWikiBlogPost(r.Context(), ws, user.ID, *post)
+	case "purge":
+		err = h.Commands.PurgeWikiBlogPost(r.Context(), ws, user.ID, post.ID)
+	case "restore":
+		if post.Status != "trashed" {
+			http.Error(w, "Only trashed blog posts can be restored.", http.StatusConflict)
+			return
+		}
+		post.Version.Number++
+		post.Status, post.Version.Message = "current", "Restored"
+		_, err = h.Commands.SaveWikiBlogPost(r.Context(), ws, user.ID, *post)
+	case "trash":
+		if post.Status != "current" && post.Status != "draft" {
+			http.Error(w, "Only published posts and drafts can be moved to trash.", http.StatusConflict)
+			return
+		}
+		post.Version.Number++
+		post.Status, post.Version.Message = "trashed", "Moved to trash"
+		_, err = h.Commands.SaveWikiBlogPost(r.Context(), ws, user.ID, *post)
+	default:
+		http.Error(w, "Choose a blog post lifecycle action.", http.StatusBadRequest)
+		return
 	}
 	if err != nil {
 		status, message := wikiWebError(err)
 		http.Error(w, message, status)
 		return
 	}
-	if action == "restore" {
+	if action == "restore" || action == "restore-version" {
 		redirectLocal(w, r, "/wiki/spaces/"+space.ID+"/blogposts/"+post.ID)
 		return
 	}
@@ -1792,7 +1919,7 @@ func (h *Handler) wikiPage(w http.ResponseWriter, r *http.Request, edit bool) {
 				http.Error(w, "Could not load attachment comment history.", 500)
 				return
 			}
-			data.AttachmentComments[attachment.ID] = wikiCommentTree(attachmentComments, attachmentLikes, attachmentVersions, user.ID, wikiAdmin)
+			data.AttachmentComments[attachment.ID] = wikiCommentTree(attachmentComments, attachmentLikes, attachmentVersions, user.ID, wikiAdmin, true)
 		}
 		comments, commentErr := h.Store.WikiFooterCommentThread(r.Context(), ws, user.ID, page.ID)
 		if commentErr != nil {
@@ -1809,7 +1936,7 @@ func (h *Handler) wikiPage(w http.ResponseWriter, r *http.Request, edit bool) {
 			http.Error(w, "Could not load comment history.", 500)
 			return
 		}
-		data.Comments = wikiCommentTree(comments, likes, versions, user.ID, wikiAdmin)
+		data.Comments = wikiCommentTree(comments, likes, versions, user.ID, wikiAdmin, true)
 		inlineComments, inlineErr := h.Store.WikiInlineCommentThread(r.Context(), ws, user.ID, page.ID)
 		if inlineErr != nil {
 			http.Error(w, "Could not load inline comments.", 500)
@@ -1827,7 +1954,7 @@ func (h *Handler) wikiPage(w http.ResponseWriter, r *http.Request, edit bool) {
 				return
 			}
 		}
-		data.InlineComments = wikiCommentTree(inlineComments, inlineLikes, inlineVersions, user.ID, wikiAdmin)
+		data.InlineComments = wikiCommentTree(inlineComments, inlineLikes, inlineVersions, user.ID, wikiAdmin, true)
 		data.Tasks, err = h.Store.WikiTasks(r.Context(), ws, user.ID, store.WikiTaskFilter{PageIDs: []string{page.ID}, IncludeBlank: true})
 		if err != nil {
 			http.Error(w, "Could not load page tasks.", 500)

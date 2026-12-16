@@ -95,13 +95,44 @@
         <details>
           <summary class="btn">Email results</summary>
           <div class="filter-subscription-panel">
-            {{range .Filter.Subscriptions}}<form method="post" action="/filters/{{$row.Filter.JiraID}}"><input type="hidden" name="action" value="unsubscribe"><input type="hidden" name="subscriptionId" value="{{.ID}}"><span><strong>{{if eq .CronExpression "0 8 * * *"}}Every day at 08:00{{else if eq .CronExpression "0 8 * * 1"}}Every Monday at 08:00{{else}}{{.CronExpression}}{{end}} in {{if .Timezone}}{{.Timezone}}{{else}}UTC{{end}}</strong>{{if .NextRunAt}}<small>Next {{.NextRunAt}}</small>{{end}}{{if .LastResultCount}}<small>Last run matched {{.LastResultCount}} work items</small>{{end}}{{if .LastError}}<small class="filter-subscription-error">{{.LastError}}</small>{{end}}</span><button class="btn" type="submit">Remove schedule</button></form>{{end}}
+            {{range .Subscriptions}}<form method="post" action="/filters/{{$row.Filter.JiraID}}"><input type="hidden" name="action" value="unsubscribe"><input type="hidden" name="subscriptionId" value="{{.ID}}"><span><strong>{{.Schedule}} in {{if .Timezone}}{{.Timezone}}{{else}}UTC{{end}}</strong>{{if .NextRunAt}}<small>Next {{.NextRunAt}}</small>{{end}}{{if .LastResultCount}}<small>Last run matched {{.LastResultCount}} work items</small>{{end}}{{if .LastError}}<small class="filter-subscription-error">{{.LastError}}</small>{{end}}</span><button class="btn" type="submit">Remove schedule</button></form>{{end}}
             <form class="filter-edit-form" method="post" action="/filters/{{.Filter.JiraID}}">
               <input type="hidden" name="action" value="subscribe">
-              <label for="filter-schedule-{{.Filter.JiraID}}">Delivery</label>
-              <select id="filter-schedule-{{.Filter.JiraID}}" name="schedule"><option value="0 8 * * *">Every day at 08:00</option><option value="0 8 * * 1">Every Monday at 08:00</option></select><label for="filter-cron-{{.Filter.JiraID}}">Or a cron expression</label><input id="filter-cron-{{.Filter.JiraID}}" name="cron" placeholder="0 0 9 ? * MON-FRI"><label for="filter-zone-{{.Filter.JiraID}}">Time zone</label><input id="filter-zone-{{.Filter.JiraID}}" name="timezone" placeholder="UTC">
-              <fieldset><legend>Recipients</legend>{{range $.Data.Members}}<label><input type="checkbox" name="recipient" value="{{.ID}}" {{if eq .ID $row.Filter.OwnerID}}checked{{end}}> {{.DisplayName}}</label>{{end}}</fieldset>
-              <p>Leaving every recipient clear sends the result to the filter owner.</p>
+              <div class="filter-schedule-fields">
+                <div>
+                  <label for="filter-schedule-{{.Filter.JiraID}}">Delivery</label>
+                  <select id="filter-schedule-{{.Filter.JiraID}}" name="schedule">
+                    <option value="0 8 * * *">Daily</option>
+                    <option value="weekdays">Weekdays</option>
+                    <optgroup label="Weekly">
+                      <option value="0 8 * * 1">Monday</option>
+                      <option value="0 8 * * 2">Tuesday</option>
+                      <option value="0 8 * * 3">Wednesday</option>
+                      <option value="0 8 * * 4">Thursday</option>
+                      <option value="0 8 * * 5">Friday</option>
+                      <option value="0 8 * * 6">Saturday</option>
+                      <option value="0 8 * * 0">Sunday</option>
+                    </optgroup>
+                    <option value="monthly">First day of every month</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="filter-time-{{.Filter.JiraID}}">Delivery time</label>
+                  <input id="filter-time-{{.Filter.JiraID}}" type="time" name="deliveryTime" value="08:00" required>
+                </div>
+                <div>
+                  <label for="filter-zone-{{.Filter.JiraID}}">Time zone</label>
+                  <input id="filter-zone-{{.Filter.JiraID}}" name="timezone" placeholder="UTC">
+                </div>
+              </div>
+              <details class="filter-advanced-schedule">
+                <summary>Advanced schedule</summary>
+                <label for="filter-cron-{{.Filter.JiraID}}">Cron expression</label>
+                <input id="filter-cron-{{.Filter.JiraID}}" name="cron" placeholder="0 0 9 ? * MON-FRI" aria-describedby="filter-cron-help-{{.Filter.JiraID}}">
+                <small id="filter-cron-help-{{.Filter.JiraID}}">A cron expression overrides the delivery day and time.</small>
+              </details>
+              <fieldset><legend>Recipients</legend>{{range $.Data.Members}}<label><input type="checkbox" name="recipient" value="{{.ID}}" {{if eq .ID $.Data.SubscriberID}}checked{{end}}> {{.DisplayName}}</label>{{end}}</fieldset>
+              <p>If you leave all recipients unchecked, results are emailed to you.</p>
               {{if $.Data.CanSubscribeGroups}}<label for="filter-group-{{.Filter.JiraID}}">Or a group</label><select id="filter-group-{{.Filter.JiraID}}" name="group"><option value="">No group</option>{{range $.Data.Groups}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select><small>A group's members receive it instead of the people above.</small>{{end}}
               <label class="report-toggle"><input type="checkbox" name="emailWhenEmpty" value="true"> Email even when nothing matches</label>
               <button class="btn" type="submit">Schedule email</button>

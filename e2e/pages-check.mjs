@@ -39,13 +39,30 @@ try {
   await page.goto('./demo/');
   const scene = page.getByLabel('Demo step');
   const frame = page.frameLocator('#workspace');
+  for (const [width, height] of [[320, 568], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    const workspace = await page.locator('#workspace').boundingBox();
+    const header = await frame.locator('.global-header').boundingBox();
+    expect(workspace.y).toBeLessThanOrEqual(48);
+    expect(workspace.y + workspace.height).toBeCloseTo(height, 0);
+    expect(header.height).toBeLessThanOrEqual(48);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+  await page.getByRole('button', { name: 'Demo help', exact: true }).click();
+  const help = page.getByRole('region', { name: 'Demo guide' });
+  await expect(help).toContainText('Select a work item');
+  await expect(help.getByRole('link', { name: 'Storybook' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(help).toBeHidden();
+
   const rows = frame.locator('[data-navigator-row]');
   const issue = rows.nth(1);
   const key = await issue.getAttribute('data-key');
   await issue.locator('[data-preview-link]').click();
   await expect(frame.locator('#navigator-preview [data-preview-key]')).toHaveAttribute('data-preview-key', key);
 
-  await scene.selectOption('board');
+  await page.getByRole('button', { name: 'Next step' }).click();
+  await expect(scene).toHaveValue('board');
   const card = frame.locator('[data-issue-preview]').first();
   const cardKey = (await card.getAttribute('data-issue-preview')).split('/')[2];
   await card.click();
@@ -73,6 +90,11 @@ try {
   await expect(frame.getByRole('heading', { name: 'Service portals' })).toBeVisible();
   expect(unexpected).toEqual([]);
   expect(errors).toEqual([]);
+
+  const noScript = await browser.newPage({ baseURL, javaScriptEnabled: false, viewport: { width: 320, height: 568 } });
+  await noScript.goto('./demo/');
+  await expect(noScript.getByRole('link', { name: 'See screenshots' })).toBeInViewport();
+  await noScript.close();
   console.log('Presentation, comparison, Storybook and static demo passed under /zzira/.');
 } finally {
   await browser.close();
