@@ -19,3 +19,4 @@
   box-shadow: 0 5px 25px var(--ds-shadow);
 }
 [data-demo-unavailable] { cursor: help; }
+[data-static-demo] .issue-preview-description .description-text { white-space: pre-wrap; overflow-wrap: anywhere; }

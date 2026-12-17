@@ -34,6 +34,8 @@ try {
   const paths = Object.fromEntries(scenes.filter(scene => scene.path).map(scene => [scene.id, scene.path]));
   await visit(paths.work);
   paths.board = await link(page.locator('.nav-board'));
+  await visit(paths.storefront);
+  paths.kanban = await link(page.locator('.nav-board'));
   await visit('/dashboards');
   paths.dashboard = await link(page.getByRole('link', { name: 'This sprint', exact: true }));
   await visit('/wiki');
@@ -48,6 +50,7 @@ try {
     '/': 'work.html',
     '/dashboard': 'work.html',
     '/projects/PAY': 'work.html',
+    '/projects/WEB': 'storefront.html',
     '/dashboards': 'dashboard.html',
     '/wiki': 'wiki.html',
     [engineering]: 'wiki.html',
@@ -56,10 +59,11 @@ try {
   await mkdir(resolve(output, 'demo'), { recursive: true });
   await mkdir(resolve(output, 'screenshots'), { recursive: true });
 
+  const workspace = { projects: {}, previews: {}, editors: {}, create: {} };
   for (const scene of scenes) {
     const html = await visit(paths[scene.id]);
     if (scene.id === 'whiteboard') await page.locator('[data-whiteboard-object]').first().waitFor();
-    if (scene.id !== 'wiki') {
+    if (!['wiki', 'kanban', 'storefront', 'types'].includes(scene.id)) {
       await page.screenshot({
         path: resolve(output, 'screenshots', `${scene.id}.jpg`),
         type: 'jpeg', quality: 87, animations: 'disabled',
@@ -68,25 +72,79 @@ try {
     }
     const endpoints = await page.locator('[data-preview-url], [data-issue-preview], #dashboard-grid[data-content-url]').evaluateAll(nodes =>
       [...new Set(nodes.map(node => node.dataset.previewUrl || node.dataset.issuePreview || node.dataset.contentUrl))]);
-    const fragments = {};
-    for (const endpoint of endpoints) {
-      const response = await page.request.get(endpoint);
-      if (!response.ok()) throw new Error(`Could not capture ${endpoint}: ${response.status()}`);
-      fragments[endpoint] = await response.text();
+    const fragments = scene.project ? workspace.previews : {};
+    for (const endpoint of endpoints.filter(endpoint => !Object.hasOwn(fragments, endpoint))) {
+      fragments[endpoint] = await getFragment(endpoint);
     }
-
-    const snapshot = await page.evaluate(renderSnapshot, { html, routes, fragments });
+    const snapshot = await page.evaluate(renderSnapshot, { html, routes, fragments: scene.project ? {} : fragments, project: scene.project });
     await writeFile(resolve(output, 'demo', `${scene.id}.html`), snapshot);
+    if (scene.project) {
+      const samples = await page.evaluate(() => ({
+        row: document.querySelector('[data-navigator-row]')?.outerHTML,
+        card: document.querySelector('.board-card')?.outerHTML,
+        boardId: document.body.dataset.board,
+        statusIds: Array.from(document.querySelectorAll('.board-column-head'), node => node.dataset.status),
+        statusNames: Array.from(document.querySelectorAll('.board-column-head .lozenge-column'), node => node.textContent.trim()),
+        work: Boolean(document.querySelector('[data-navigator]')),
+      }));
+      const config = workspace.projects[scene.project] ??= {};
+      if (samples.work) {
+        config.row = samples.row;
+        config.workPage = `${scene.id}.html`;
+      } else {
+        config.card = samples.card;
+        config.boardId = samples.boardId;
+        config.statuses = Object.fromEntries(samples.statusIds.map((id, index) => [id, samples.statusNames[index]]));
+      }
+    }
+    if (scene.id === 'types') {
+      workspace.types = await page.locator('[data-work-type-id]').evaluateAll(cards => Object.fromEntries(cards.map(card => [
+        card.dataset.workTypeId,
+        { name: card.querySelector('h2').textContent.trim(), level: Number(card.querySelector('header p').textContent.split('level ').at(-1)) },
+      ])));
+    }
     console.log(`Captured ${scene.id} and ${endpoints.length} responses`);
+  }
+
+  for (const key of Object.keys(workspace.projects)) {
+    const initial = await getFragment(`/issues/new?project=${key}`);
+    const types = await page.evaluate(html => {
+      const select = new DOMParser().parseFromString(html, 'text/html').querySelector('#create-issuetype');
+      return [...select.options].map(option => ({ value: option.value, label: option.label, selected: option.selected }));
+    }, initial);
+    workspace.create[key] = {};
+    workspace.projects[key].defaultType = types.find(type => type.selected)?.value;
+    for (const type of types) {
+      workspace.create[key][type.value] = {
+        label: type.label,
+        html: type.selected ? initial : await getFragment(`/issues/new?project=${key}&issuetype=${type.value}`),
+      };
+    }
+  }
+  const keys = Object.keys(workspace.previews).map(path => path.split('/')[2]);
+  // Keep the number of simultaneous captures within the disposable server's
+  // connection budget.
+  for (let offset = 0; offset < keys.length; offset += 5) {
+    await Promise.all(keys.slice(offset, offset + 5).map(async key => {
+      workspace.editors[key] = await getFragment(`/issues/${key}/edit`);
+    }));
+  }
+  const data = await page.evaluate(renderSnapshot, { routes, workspace });
+  await writeFile(resolve(output, 'demo', 'workspace.js'), `window.zziraDemoWorkspace = ${JSON.stringify(data).replaceAll('<', '\\u003c')};\n`);
+
+  async function getFragment(path) {
+    const response = await page.request.get(path, { headers: { 'HX-Request': 'true' } });
+    if (!response.ok()) throw new Error(`Could not capture ${path}: ${response.status()}`);
+    return response.text();
   }
 } finally {
   await browser.close();
 }
 
 // Runs in Chromium so the browser parses the same HTML as a visitor would.
-function renderSnapshot({ html, routes, fragments }) {
+function renderSnapshot({ html, routes, fragments, project, workspace }) {
   const parse = markup => new DOMParser().parseFromString(markup, 'text/html');
-  const appScripts = new Set(['/static/app.js', '/static/dashboards.js', '/static/whiteboard.js']);
+  const appScripts = new Set(['/static/app.js', '/static/dashboards.js', '/static/sortable.min.js', '/static/whiteboard.js']);
   const asset = value => /^\/static\/(?:css|img)\/[a-zA-Z0-9_./-]+(?:\?[^#]*)?$/.test(value) && !value.includes('..')
     ? value.replace('/static/', '../assets/app/') : '';
   const scrub = doc => {
@@ -95,6 +153,16 @@ function renderSnapshot({ html, routes, fragments }) {
       const src = node.getAttribute('src') || '';
       if (appScripts.has(src.split('?')[0])) node.setAttribute('src', src.replace('/static/', '../assets/app/'));
       else node.remove();
+    });
+    doc.querySelectorAll('button[hx-get^="/issues/new"]').forEach(node => {
+      node.dataset.demoCreate = new URL(node.getAttribute('hx-get'), 'https://demo.invalid').searchParams.get('project') || '';
+    });
+    doc.querySelectorAll('button[onclick="window.zzira.closeModal()"]').forEach(node => {
+      node.dataset.demoClose = '';
+    });
+    doc.querySelectorAll('form[action="/settings/work-types"]').forEach(form => {
+      const action = form.elements.action?.value;
+      if (action === 'create' || action === 'update') form.dataset.demoWorkType = action;
     });
     doc.querySelectorAll('*').forEach(node => {
       for (const { name } of [...node.attributes]) {
@@ -123,16 +191,36 @@ function renderSnapshot({ html, routes, fragments }) {
       }
     });
     doc.querySelectorAll('form').forEach(form => form.removeAttribute('action'));
-    doc.querySelectorAll('#global-create-issue, [data-bulk-options] > summary, [data-card-drag], [data-card-move]').forEach(node => {
+    doc.querySelectorAll('[data-bulk-options] > summary').forEach(node => {
       node.setAttribute('data-demo-unavailable', '');
       node.setAttribute('aria-disabled', 'true');
     });
     return doc;
   };
+  const fragment = html => scrub(parse(html)).body.innerHTML;
+  if (workspace) {
+    for (const config of Object.values(workspace.projects)) {
+      const row = scrub(parse(`<table><tbody>${config.row}</tbody></table>`)).querySelector('[data-navigator-row]');
+      config.row = row.outerHTML;
+      config.card = fragment(config.card);
+    }
+    for (const path of Object.keys(workspace.previews)) workspace.previews[path] = fragment(workspace.previews[path]);
+    for (const key of Object.keys(workspace.editors)) workspace.editors[key] = fragment(workspace.editors[key]);
+    for (const types of Object.values(workspace.create)) {
+      for (const type of Object.values(types)) type.html = fragment(type.html);
+    }
+    return workspace;
+  }
 
-  const responses = Object.fromEntries(Object.entries(fragments).map(([path, value]) => [path, scrub(parse(value)).body.innerHTML]));
+  const responses = Object.fromEntries(Object.entries(fragments).map(([path, value]) => [path, fragment(value)]));
   const doc = scrub(parse(html));
   doc.body.setAttribute('data-static-demo', '');
+  if (project) doc.body.dataset.demoProject = project;
+  if (doc.body.matches('.page-work-types')) {
+    doc.querySelectorAll('.metadata-delete, .metadata-translations, [aria-labelledby="work-type-scheme-heading"]').forEach(node => node.remove());
+    doc.querySelector('.page-header p').textContent = 'New work types are available in Payments and Storefront.';
+  }
+  if (project) doc.querySelectorAll('.board-quick-filters, .pagination, .list-toolbar strong + .muted').forEach(node => node.remove());
   const syncLabel = doc.querySelector('[data-sync-label]');
   const syncDetail = doc.querySelector('[data-sync-detail]');
   if (syncLabel) syncLabel.textContent = 'Demo';
@@ -165,5 +253,14 @@ function renderSnapshot({ html, routes, fragments }) {
   runtime.src = './runtime.js';
   runtime.defer = true;
   doc.head.insertBefore(runtime, doc.head.querySelector('script'));
+  const workspaceScript = doc.createElement('script');
+  workspaceScript.src = './workspace.js';
+  workspaceScript.defer = true;
+  // Every scene has the global Create button.
+  doc.head.insertBefore(workspaceScript, runtime);
+  const workScript = doc.createElement('script');
+  workScript.src = './work.js';
+  workScript.defer = true;
+  doc.head.insertBefore(workScript, runtime);
   return '<!doctype html>\n' + doc.documentElement.outerHTML;
 }

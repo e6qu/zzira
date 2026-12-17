@@ -12,6 +12,6 @@ cp -R site/static/. "$output/"
 mkdir -p "$output/assets/app"
 cp -R web/static/css web/static/img "$output/assets/app/"
 find "$output/assets/app" -type f -name '*.gz' -delete
-cp web/static/{app,dashboards,whiteboard}.js "$output/assets/app/"
+cp web/static/{app,dashboards,sortable.min,whiteboard}.js web/static/sortable.LICENSE "$output/assets/app/"
 node e2e/pages-capture.mjs "$output"
 npm --prefix site run storybook:build -- --output-dir "$output/storybook"
