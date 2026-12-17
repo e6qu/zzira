@@ -7,9 +7,12 @@ GitHub Pages project root, which is `/zzira/` on the default domain.
 
 The build runs ZZIRA against a disposable PostgreSQL database. The Northwind
 scenario supplies the public sample data. Playwright captures screenshots,
-page HTML, and the responses used for issue previews and dashboard refresh.
-GitHub Pages serves the resulting files. The browser replays those responses
-and acknowledges whiteboard moves locally. Reset restores the current screen.
+page HTML, issue dialogs, and responses for previews and dashboard refresh.
+The demo opens ZZIRA's own issue dialogs and work type settings. Create or edit
+an issue, add or rename a work type, and search or move cards on Payments Scrum
+and Storefront Kanban. Work changes follow the work list and board within the tab.
+Reset on a work list, board, or work type screen restores the sample work.
+Other steps reset their own views, including whiteboard moves.
 Keep the comparison aligned with the [compatibility ledger](../docs/CLOUD_PARITY.md).
 
 ## Local preview

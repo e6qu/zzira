@@ -59,7 +59,15 @@ try {
   const issue = rows.nth(1);
   const key = await issue.getAttribute('data-key');
   await issue.locator('[data-preview-link]').click();
-  await expect(frame.locator('#navigator-preview [data-preview-key]')).toHaveAttribute('data-preview-key', key);
+  const navigatorPreview = frame.locator('#navigator-preview [data-preview-key]');
+  await expect(navigatorPreview).toHaveAttribute('data-preview-key', key);
+  await navigatorPreview.getByRole('button', { name: 'Edit issue' }).click();
+  const editor = frame.getByRole('dialog', { name: 'Edit issue' });
+  await editor.getByLabel('Summary').fill('Review checkout payment failures');
+  await editor.getByLabel('Description').fill('Compare failed payment attempts by issuer.');
+  await editor.getByRole('button', { name: 'Save changes' }).click();
+  await expect(navigatorPreview.getByRole('heading', { name: 'Review checkout payment failures' })).toBeVisible();
+  await expect(issue).toContainText('Review checkout payment failures');
 
   await page.getByRole('button', { name: 'Next step' }).click();
   await expect(scene).toHaveValue('board');
@@ -67,6 +75,84 @@ try {
   const cardKey = (await card.getAttribute('data-issue-preview')).split('/')[2];
   await card.click();
   await expect(frame.locator('#board-preview [data-preview-key]')).toHaveAttribute('data-preview-key', cardKey);
+
+  await scene.selectOption('kanban');
+  await expect(frame.getByRole('heading', { name: 'Storefront board', exact: true })).toBeVisible();
+  await expect(frame.locator('.board-page-header')).toContainText('kanban board');
+  await frame.locator('main').getByRole('button', { name: 'Create issue', exact: true }).click();
+  const create = frame.getByRole('dialog', { name: 'Create issue' });
+  await expect(create.getByLabel('Project')).toHaveValue('WEB');
+  await create.getByLabel('Summary').fill('Check receipt delivery');
+  await create.getByLabel('Issue type').selectOption({ label: 'Bug' });
+  await expect(create.getByLabel('Summary')).toHaveValue('Check receipt delivery');
+  await create.getByLabel('Description').fill('Send a receipt after the payment settles.');
+  await create.getByText('More fields', { exact: true }).click();
+  await create.getByLabel('Assignee', { exact: true }).selectOption({ label: 'Maya Oduya' });
+  await create.getByRole('button', { name: 'Create issue', exact: true }).click();
+  await expect(create).toBeHidden();
+  const createdCard = frame.locator('.board-card').filter({ hasText: 'Check receipt delivery' });
+  const createdKey = await createdCard.getAttribute('data-key');
+  await expect(createdCard.getByRole('img', { name: 'Bug' })).toBeVisible();
+  await expect(createdCard.getByRole('img', { name: 'Assigned to Maya Oduya' })).toBeVisible();
+  const boardPreview = frame.locator('#board-preview [data-preview-key]');
+  await expect(boardPreview).toHaveAttribute('data-preview-key', createdKey);
+  await createdCard.getByLabel(`Move ${createdKey} without dragging`).click();
+  await createdCard.getByRole('button', { name: 'Move to next status' }).click();
+  await expect(frame.locator('.board-column[data-status="st_inprogress"]').locator(createdCard)).toHaveCount(1);
+  await expect(boardPreview).toContainText('In Progress');
+  const moveHandle = createdCard.locator('[data-card-drag]');
+  await moveHandle.press('Enter');
+  await moveHandle.press('ArrowRight');
+  await moveHandle.press('Enter');
+  await expect(frame.locator('.board-column[data-status="st_done"]').locator(createdCard)).toHaveCount(1);
+  await expect(boardPreview).toContainText('Done');
+  await moveHandle.dragTo(frame.locator('.board-column[data-status="st_inprogress"] [data-column]'), {
+    targetPosition: { x: 18, y: 30 },
+  });
+  await expect(frame.locator('.board-column[data-status="st_inprogress"]').locator(createdCard)).toHaveCount(1);
+  await expect(boardPreview).toContainText('In Progress');
+
+  await frame.getByRole('link', { name: 'Work items', exact: true }).last().click();
+  await expect(scene).toHaveValue('storefront');
+  const createdRow = frame.locator(`[data-navigator-row][data-key="${createdKey}"]`);
+  await expect(createdRow).toContainText('In Progress');
+  await createdRow.getByRole('link', { name: 'Check receipt delivery' }).click();
+  await expect(navigatorPreview).toContainText('Send a receipt after the payment settles.');
+  await page.reload();
+  await expect(createdRow).toContainText('Check receipt delivery');
+  await expect(createdRow).toContainText('In Progress');
+  const search = frame.getByRole('region', { name: 'Search work' });
+  await search.getByLabel('Contains text').fill('Check receipt delivery');
+  await search.getByRole('button', { name: 'Search', exact: true }).click();
+  await expect(frame.locator('[data-navigator-row]:visible')).toHaveCount(1);
+  await scene.selectOption('kanban');
+  await expect(frame.locator('.board-column[data-status="st_inprogress"]').locator(createdCard)).toHaveCount(1);
+
+  await scene.selectOption('types');
+  const newType = frame.getByRole('region', { name: 'Create work type' });
+  await newType.getByLabel('Name', { exact: true }).fill('Spike');
+  await newType.getByRole('button', { name: 'Create work type' }).click();
+  const typeCard = frame.locator('[data-work-type-id]').filter({ has: frame.getByRole('heading', { name: 'Spike', exact: true }) });
+  await typeCard.getByLabel('Name', { exact: true }).fill('Research spike');
+  await typeCard.getByRole('button', { name: 'Save work type' }).click();
+  await expect(frame.getByRole('heading', { name: 'Research spike', exact: true })).toBeVisible();
+  await scene.selectOption('kanban');
+  await page.setViewportSize({ width: 360, height: 760 });
+  await frame.locator('main').getByRole('button', { name: 'Create issue', exact: true }).click();
+  const dialogBox = await create.boundingBox();
+  expect(dialogBox.x).toBeGreaterThanOrEqual(0);
+  expect(dialogBox.x + dialogBox.width).toBeLessThanOrEqual(360);
+  await expect(create.getByRole('button', { name: 'Create issue', exact: true })).toBeInViewport({ ratio: 1 });
+  await create.getByLabel('Issue type').selectOption({ label: 'Research spike' });
+  await create.getByLabel('Summary').fill('Compare payment confirmation layouts');
+  await create.getByRole('button', { name: 'Create issue', exact: true }).click();
+  await expect(frame.locator('.board-card').filter({ hasText: 'Compare payment confirmation layouts' })
+    .getByRole('img', { name: 'Research spike' })).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole('button', { name: 'Reset', exact: true }).click();
+  await expect(createdCard).toHaveCount(0);
+  await scene.selectOption('types');
+  await expect(frame.getByRole('heading', { name: 'Research spike', exact: true })).toHaveCount(0);
 
   await scene.selectOption('dashboard');
   await frame.getByRole('button', { name: 'Refresh', exact: true }).click();

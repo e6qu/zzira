@@ -303,7 +303,9 @@
       const query = input.value.trim().toLocaleLowerCase();
       document.querySelectorAll('.board-card').forEach((card) => {
         const match = !query || card.textContent.toLocaleLowerCase().includes(query);
-        card.hidden = !match;
+        const assignee = input.dataset.assignee;
+        const matchesAssignee = !assignee || (card.dataset.assignee || 'unassigned') === assignee;
+        card.hidden = !(match && matchesAssignee);
       });
       document.querySelectorAll('.board-column-head[data-status]').forEach((header) => {
         const statusID = header.getAttribute('data-status');
@@ -513,9 +515,9 @@
     const navigatorRoot = document.querySelector('[data-navigator]');
     if (!navigatorRoot || navigatorRoot.dataset.ready) return;
     navigatorRoot.dataset.ready = '1';
-    const rows = Array.from(navigatorRoot.querySelectorAll('[data-navigator-row]'));
-    const rowIndices = new Map(rows.map((row, index) => [row, index]));
-    const previewLinks = rows.map(row => row.querySelector('[data-preview-link]'));
+    let rows = Array.from(navigatorRoot.querySelectorAll('[data-navigator-row]:not([hidden])'));
+    let rowIndices = new Map(rows.map((row, index) => [row, index]));
+    let previewLinks = rows.map(row => row.querySelector('[data-preview-link]'));
     const preview = document.getElementById('navigator-preview');
     let selectedIndex = -1;
 
@@ -654,6 +656,18 @@
         storageSet('localStorage', 'zzira-navigator-columns', JSON.stringify(Array.from(visibleColumns)));
         applyColumns();
       });
+    });
+    navigatorRoot.addEventListener('zzira:rows-changed', () => {
+      const selected = rows[selectedIndex];
+      selected?.removeAttribute('data-selected');
+      previewLinks[selectedIndex]?.removeAttribute('aria-current');
+      rows = Array.from(navigatorRoot.querySelectorAll('[data-navigator-row]:not([hidden])'));
+      rowIndices = new Map(rows.map((row, index) => [row, index]));
+      previewLinks = rows.map(row => row.querySelector('[data-preview-link]'));
+      selectedIndex = -1;
+      selectRow(rows.indexOf(selected), false);
+      if (returnButton) returnButton.hidden = !rows.length;
+      applyColumns();
     });
     applyColumns();
   }
@@ -914,10 +928,11 @@
     autofocus.focus();
   }
 
-  function setModalHTML(html) {
+  function setModalHTML(content) {
     const root = document.getElementById('modal-root');
     if (!root || !modalIsOpen()) return;
-    root.innerHTML = html;
+    if (typeof content === 'string') root.innerHTML = content;
+    else root.replaceChildren(content);
     root.style.display = 'block';
     initModals(root);
     if (!navigator.onLine) {
@@ -1581,6 +1596,7 @@
     : [];
   window.zzira = {
     loadIssuePreview,
+    setModalHTML,
     openModal(trigger) {
       const root = document.getElementById('modal-root');
       modalReturnFocus = trigger instanceof HTMLElement ? trigger : document.activeElement;
@@ -2034,7 +2050,7 @@
   // ---- Board drag & drop: rank (+ transition) commands ----
   function initBoard(scope) {
     const board = (scope || document).querySelector('#board');
-    if (!board || board.dataset.ready || staticDemo) return;
+    if (!board || board.dataset.ready) return;
     board.dataset.ready = '1';
     const boardID = document.body.getAttribute('data-board') || '';
     let grabbedCard = null;
@@ -2078,7 +2094,7 @@
       announce('Moved ' + (card.getAttribute('data-key') || 'issue') + ' to ' + columnName(column), 2500);
     }
 
-    board.querySelectorAll('.board-card').forEach((card) => {
+    function bindBoardCard(card) {
       const handle = card.querySelector('[data-card-drag]');
       if (!handle) return;
       handle.addEventListener('click', () => {
@@ -2144,7 +2160,10 @@
           handle.focus();
         });
       });
-    });
+    }
+
+    board.querySelectorAll('.board-card').forEach(bindBoardCard);
+    board.addEventListener('zzira:card-added', event => bindBoardCard(event.detail));
 
     board.querySelectorAll('[data-column]').forEach((col) => {
       const row = col.closest('[data-board-row]');
@@ -2174,7 +2193,7 @@
   document.body.addEventListener('htmx:afterSettle', () => initBoard(document));
 
   function sendOrQueue(method, path, body, kind) {
-    if (!offlineMode && navigator.onLine) {
+    if (staticDemo || (!offlineMode && navigator.onLine)) {
       fetch(path, {
         method,
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },

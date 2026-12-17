@@ -19,3 +19,12 @@
   box-shadow: 0 5px 25px var(--ds-shadow);
 }
 [data-demo-unavailable] { cursor: help; }
+[data-static-demo] .issue-preview-description .description-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.create-modal, .edit-modal, .create-modal > form, .edit-modal > form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.create-modal .modal-header, .edit-modal .modal-header, .create-success, .modal-actions { flex: none; }
+.create-modal .create-form-body, .edit-modal .edit-form-body { min-height: 0; max-height: none; overflow-y: auto; }
