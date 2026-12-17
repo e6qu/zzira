@@ -142,6 +142,7 @@ try {
   const dialogBox = await create.boundingBox();
   expect(dialogBox.x).toBeGreaterThanOrEqual(0);
   expect(dialogBox.x + dialogBox.width).toBeLessThanOrEqual(360);
+  await expect(create.getByRole('button', { name: 'Create issue', exact: true })).toBeInViewport({ ratio: 1 });
   await create.getByLabel('Issue type').selectOption({ label: 'Research spike' });
   await create.getByLabel('Summary').fill('Compare payment confirmation layouts');
   await create.getByRole('button', { name: 'Create issue', exact: true }).click();
