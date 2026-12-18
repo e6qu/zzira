@@ -388,6 +388,7 @@
         // An earlier selection can finish reading its body after cancellation.
         if (issuePreviewRequest !== request) return;
         content.replaceChildren(card);
+        if (staticDemo) target.dispatchEvent(new CustomEvent('zzira:issue-preview', { detail: card.dataset.previewKey }));
         onLoaded?.(card.dataset.previewKey);
       })
       .catch(() => {
@@ -580,6 +581,10 @@
 
     const initialPreview = preview?.querySelector('[data-preview-key]')?.dataset.previewKey;
     selectRow(rows.findIndex(row => row.dataset.key === initialPreview), false);
+    preview?.addEventListener('zzira:issue-preview', event => {
+      const index = rows.findIndex(row => row.dataset.key === event.detail);
+      if (index >= 0) selectRow(index, false);
+    });
     const narrow = window.matchMedia('(max-width: 960px)');
     const returnButton = preview?.querySelector('[data-preview-return]');
     if (returnButton && rows.length) {

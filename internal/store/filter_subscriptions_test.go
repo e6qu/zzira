@@ -1,15 +1,15 @@
 package store
 
 import (
-	"errors"
-
 	"context"
 	"encoding/json"
-	"github.com/jackc/pgx/v5"
+	"errors"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func TestFilterSubscriptionSchedule(t *testing.T) {
@@ -43,6 +43,16 @@ func TestFilterSubscriptionSchedule(t *testing.T) {
 	}
 	if _, err := nextSubscriptionRun("0 0 9 ? * NOPE", "", wednesday); err == nil {
 		t.Fatal("accepted an unparseable cron expression")
+	}
+	beforeSpringForward := time.Date(2026, time.March, 7, 12, 0, 0, 0, time.UTC)
+	for schedule, want := range map[string]time.Time{
+		"0 2 * * *": time.Date(2026, time.March, 9, 6, 0, 0, 0, time.UTC),
+		"0 2 * * 0": time.Date(2026, time.March, 15, 6, 0, 0, 0, time.UTC),
+	} {
+		got, err := nextSubscriptionRun(schedule, "America/New_York", beforeSpringForward)
+		if err != nil || !got.Equal(want) {
+			t.Fatalf("next %q across spring forward = %s, want %s (%v)", schedule, got, want, err)
+		}
 	}
 }
 
@@ -95,7 +105,8 @@ func TestFilterSubscriptionRunnerQueuesOnePermissionScopedEmail(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, time.September, 9, 10, 0, 0, 0, time.UTC)
-	exec(`UPDATE filter_subscriptions SET next_run_at=$2 WHERE id=$1`, subscription.ID, now.Add(-time.Minute))
+	// This due occurrence is the only one, so no next run can be scheduled.
+	exec(`UPDATE filter_subscriptions SET next_run_at=$2,cron_expression='0 59 9 9 9 ? 2026' WHERE id=$1`, subscription.ID, now.Add(-time.Minute))
 	runner := &FilterSubscriptionRunner{Store: st, BaseURL: "https://zzira.test", Now: func() time.Time { return now }}
 	if err := runner.DrainOnce(ctx, workspaceID); err != nil {
 		t.Fatal(err)
@@ -120,7 +131,8 @@ func TestFilterSubscriptionRunnerQueuesOnePermissionScopedEmail(t *testing.T) {
 		t.Fatalf("deliveries=%d err=%v", deliveries, err)
 	}
 	loaded, err := st.FilterByID(ctx, workspaceID, userID, filter.ID)
-	if err != nil || len(loaded.Subscriptions) != 1 || loaded.Subscriptions[0].LastResultCount == nil || *loaded.Subscriptions[0].LastResultCount != 1 {
+	if err != nil || len(loaded.Subscriptions) != 1 || loaded.Subscriptions[0].NextRunAt != "" ||
+		loaded.Subscriptions[0].LastResultCount == nil || *loaded.Subscriptions[0].LastResultCount != 1 {
 		t.Fatalf("loaded subscriptions=%+v err=%v", loaded.Subscriptions, err)
 	}
 
@@ -130,7 +142,7 @@ func TestFilterSubscriptionRunnerQueuesOnePermissionScopedEmail(t *testing.T) {
 	if err != nil || len(all) != 1 {
 		t.Fatalf("site subscriptions=%+v err=%v", all, err)
 	}
-	if all[0].FilterName != filter.Name || all[0].OwnerID != userID || all[0].OwnerName != "Subscription owner" || all[0].CronExpression != "0 8 * * *" {
+	if all[0].FilterName != filter.Name || all[0].OwnerID != userID || all[0].OwnerName != "Subscription owner" || all[0].CronExpression != "0 59 9 9 9 ? 2026" {
 		t.Fatalf("site subscription=%+v", all[0])
 	}
 	if err := st.DeleteWorkspaceFilterSubscription(ctx, workspaceID, all[0].ID); err != nil {
@@ -210,7 +222,8 @@ func TestFilterSubscriptionsReachViewersAndGroups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = st.AddFilterPermission(ctx, workspaceID, ownerID, filter.ID, FilterPermissionInput{Type: "global", Rights: 1}); err != nil {
+	share, err := st.AddFilterPermission(ctx, workspaceID, ownerID, filter.ID, FilterPermissionInput{Type: "global", Rights: 1})
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -314,5 +327,58 @@ func TestFilterSubscriptionsReachViewersAndGroups(t *testing.T) {
 	}
 	if err = st.Pool.QueryRow(ctx, `SELECT count(*) FROM email_outbox WHERE workspace_id=$1`, workspaceID).Scan(&sent); err != nil || sent != 1 {
 		t.Fatalf("a subscription that asked for empty results sent %d emails (%v)", sent, err)
+	}
+
+	exec(`DELETE FROM email_outbox WHERE workspace_id=$1`, workspaceID)
+	personal, err := st.SaveFilterSubscription(ctx, workspaceID, ownerID, filter.ID, FilterSubscriptionInput{
+		Expression: "0 10 * * *", Recipients: []string{viewerID, ownerID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE users SET active=false WHERE id=$1`, viewerID)
+	exec(`UPDATE filter_subscriptions SET next_run_at=$2 WHERE id=$1`, personal.ID, now.Add(-time.Minute))
+	if err = runner.DrainOnce(ctx, workspaceID); err != nil {
+		t.Fatal(err)
+	}
+	var lastError string
+	if err = st.Pool.QueryRow(ctx, `SELECT last_error FROM filter_subscriptions WHERE id=$1`, personal.ID).Scan(&lastError); err != nil ||
+		!strings.Contains(lastError, "is no longer an active member of this site") {
+		t.Fatalf("inactive recipient error = %q, err=%v", lastError, err)
+	}
+	if err = st.Pool.QueryRow(ctx, `SELECT recipient FROM email_outbox WHERE workspace_id=$1`, workspaceID).Scan(&onlyRecipient); err != nil || onlyRecipient != ownerID+"@example.test" {
+		t.Fatalf("remaining recipient = %q, err=%v", onlyRecipient, err)
+	}
+
+	exec(`DELETE FROM email_outbox WHERE workspace_id=$1`, workspaceID)
+	exec(`DELETE FROM global_permission_grants WHERE workspace_id=$1 AND permission_key='MANAGE_GROUP_FILTER_SUBSCRIPTIONS' AND group_id=$2::uuid`, workspaceID, groupID)
+	exec(`UPDATE filter_subscriptions SET next_run_at=$2 WHERE id=$1`, solo.ID, now.Add(-30*time.Second))
+	if err = runner.DrainOnce(ctx, workspaceID); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.Pool.QueryRow(ctx, `SELECT last_error FROM filter_subscriptions WHERE id=$1`, solo.ID).Scan(&lastError); err != nil ||
+		lastError != "the subscriber can no longer subscribe groups" {
+		t.Fatalf("revoked group permission error = %q, err=%v", lastError, err)
+	}
+	exec(`UPDATE users SET active=true WHERE id=$1`, viewerID)
+	shared, err := st.SaveFilterSubscription(ctx, workspaceID, viewerID, filter.ID, FilterSubscriptionInput{
+		Expression: "0 8 * * *", EmailWhenEmpty: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = st.DeleteFilterPermission(ctx, workspaceID, ownerID, filter.ID, share.ID); err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE filter_subscriptions SET next_run_at=$2 WHERE id=$1`, shared.ID, now.Add(-time.Minute))
+	if err = runner.DrainOnce(ctx, workspaceID); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.Pool.QueryRow(ctx, `SELECT last_error FROM filter_subscriptions WHERE id=$1`, shared.ID).Scan(&lastError); err != nil ||
+		lastError != "the subscriber can no longer view this filter" {
+		t.Fatalf("revoked filter access error = %q, err=%v", lastError, err)
+	}
+	if err = st.Pool.QueryRow(ctx, `SELECT count(*) FROM email_outbox WHERE workspace_id=$1`, workspaceID).Scan(&sent); err != nil || sent != 0 {
+		t.Fatalf("delivery count after access was removed = %d, err=%v", sent, err)
 	}
 }

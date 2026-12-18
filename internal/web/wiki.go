@@ -815,6 +815,10 @@ func (h *Handler) wikiBlogPost(w http.ResponseWriter, r *http.Request, creating 
 			http.Error(w, message, status)
 			return
 		}
+		if _, err := h.wikiMentions(r, ws, &data.BlogHistoricalVersion.Body); err != nil {
+			http.Error(w, "Could not load people mentioned in this version.", http.StatusInternalServerError)
+			return
+		}
 		h.writeWorkspacePage(w, r, "page_wiki_blogpost", user, ws, data, "wiki", "")
 		return
 	}

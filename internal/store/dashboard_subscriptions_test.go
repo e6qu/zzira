@@ -100,13 +100,18 @@ func TestDashboardSubscriptionsEmailEachRecipientTheirView(t *testing.T) {
 	// The report gadget counts from the runner's clock, so the work item is
 	// created inside its seven day window.
 	exec(`UPDATE issues SET created_at=$2 WHERE id=$1`, issue.ID, now.Add(-24*time.Hour))
-	exec(`UPDATE dashboard_subscriptions SET next_run_at=$2 WHERE id=$1`, subscription.ID, now.Add(-time.Minute))
+	exec(`UPDATE dashboard_subscriptions SET next_run_at=$2,cron_expression='0 59 9 9 9 ? 2026' WHERE id=$1`, subscription.ID, now.Add(-time.Minute))
 	runner := &DashboardSubscriptionRunner{Store: st, BaseURL: "https://zzira.test", Now: func() time.Time { return now }}
 	if err := runner.DrainOnce(ctx, workspaceID); err != nil {
 		t.Fatal(err)
 	}
 	var state string
 	var count int
+	var exhausted bool
+	if err := st.Pool.QueryRow(ctx, `SELECT next_run_at IS NULL FROM dashboard_subscriptions WHERE id=$1`, subscription.ID).Scan(&exhausted); err != nil || !exhausted {
+		t.Fatalf("final occurrence should clear the next run, exhausted=%v err=%v", exhausted, err)
+	}
+	exec(`UPDATE dashboard_subscriptions SET cron_expression='0 8 * * 1' WHERE id=$1`, subscription.ID)
 	if err := st.Pool.QueryRow(ctx, `SELECT state,result_count FROM dashboard_subscription_runs WHERE subscription_id=$1`, subscription.ID).Scan(&state, &count); err != nil || state != "SUCCEEDED" || count != 3 {
 		t.Fatalf("run = %s %d, %v", state, count, err)
 	}
