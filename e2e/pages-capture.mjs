@@ -182,6 +182,12 @@ function renderSnapshot({ html, routes, fragments, project, workspace }) {
       const path = value.split(/[?#]/)[0];
       if (node.hasAttribute('data-preview-link')) {
         node.setAttribute('href', '#navigator-preview');
+      } else if (node.closest('.issue-list thead')) {
+        const query = new URL(value, 'https://demo.invalid').searchParams;
+        node.dataset.demoSort = query.get('sort');
+        node.dataset.demoDirection = query.get('direction');
+        node.setAttribute('aria-label', `Sort by ${node.textContent.trim()}`);
+        node.setAttribute('href', '#navigator-keyboard-help');
       } else if (Object.hasOwn(routes, path)) {
         node.setAttribute('href', routes[path]);
       } else {

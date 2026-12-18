@@ -5,7 +5,7 @@
   const storageKey = 'zzira-pages-demo-work-v1';
   const memoryKey = Symbol.for(storageKey);
   const memory = window.frameElement || window;
-  const emptyState = () => ({ issues: {}, order: {}, types: {} });
+  const emptyState = () => ({ issues: {}, order: {}, types: {}, previews: {} });
   let state = emptyState();
   try {
     const saved = memory[memoryKey] || JSON.parse(sessionStorage.getItem(storageKey));
@@ -19,11 +19,16 @@
   const table = document.querySelector('.issue-list tbody');
   const typeList = document.querySelector('.page-work-types .metadata-list');
   const preview = document.querySelector('#navigator-preview, #board-preview');
+  const scenePath = location.pathname;
   const reporter = document.querySelector('.user-popover strong')?.textContent || 'Demo user';
   const previewPath = key => `/browse/${key}/preview`;
   const projectFor = key => key.slice(0, key.lastIndexOf('-'));
   const keys = Object.keys(snapshot.editors);
   const seedIssues = new Map();
+  const sortLinks = [...document.querySelectorAll('[data-demo-sort]')];
+  const sortCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  let sortColumn;
+  let sortDirection;
   const template = html => {
     const node = document.createElement('template');
     node.innerHTML = html;
@@ -35,6 +40,19 @@
     memory[memoryKey] = state;
     try { sessionStorage.setItem(storageKey, JSON.stringify(state)); } catch {}
   };
+  preview?.addEventListener('zzira:issue-preview', event => {
+    if (table) {
+      const url = new URL(location.href);
+      if (url.searchParams.get('selected') !== event.detail) {
+        url.searchParams.set('selected', event.detail);
+        history.replaceState(history.state, '', url);
+      }
+    }
+    if (state.previews[scenePath] !== event.detail) {
+      state.previews[scenePath] = event.detail;
+      save();
+    }
+  });
   const options = (form, name, fallback) => form.elements[name]?.selectedOptions?.[0]?.label || fallback;
   const fieldsFrom = form => {
     const data = new FormData(form);
@@ -224,12 +242,14 @@
 
   function showPreview(key, focus = false) {
     const card = renderPreview(key);
-    if (!card || !preview) return;
+    if (!card || !preview) return false;
     (preview.querySelector('[data-preview-content]') || preview).replaceChildren(card);
+    preview.dispatchEvent(new CustomEvent('zzira:issue-preview', { detail: key }));
     if (focus) {
       preview.scrollIntoView({ block: 'nearest' });
       card.querySelector('[data-demo-edit]').focus({ preventScroll: true });
     }
+    return true;
   }
 
   function syncRows() {
@@ -242,10 +262,31 @@
       updateRow(row, key, issue);
       table.prepend(row);
     }
+    sortWorkRows();
     applyWorkFilter();
   }
 
-  function applyWorkFilter() {
+  function sortWorkRows() {
+    if (!sortColumn) return;
+    const column = sortColumn.closest('th').cellIndex;
+    const rows = [...table.querySelectorAll('[data-navigator-row]')];
+    rows.sort((a, b) => sortDirection * sortCollator.compare(a.cells[column].textContent.trim(), b.cells[column].textContent.trim()));
+    table.prepend(...rows);
+  }
+
+  for (const link of sortLinks) {
+    link.addEventListener('click', event => {
+      event.preventDefault();
+      sortDirection = sortColumn === link ? -sortDirection : (link.dataset.demoDirection === 'desc' ? -1 : 1);
+      sortColumn?.closest('th').removeAttribute('aria-sort');
+      sortColumn = link;
+      link.closest('th').setAttribute('aria-sort', sortDirection === 1 ? 'ascending' : 'descending');
+      sortWorkRows();
+      applyWorkFilter();
+    });
+  }
+
+  function applyWorkFilter(updatePreview = false) {
     const form = document.querySelector('.basic-search');
     const query = form.elements.text.value.trim().toLowerCase();
     const status = form.elements.status.value;
@@ -262,8 +303,31 @@
     const count = document.querySelector('.list-toolbar strong');
     if (count) {
       count.textContent = `${visible} work item${visible === 1 ? '' : 's'}`;
+      count.setAttribute('role', 'status');
     }
+    let empty = table.querySelector('[data-demo-empty-results]');
+    if (!visible && !empty) {
+      empty = table.insertRow();
+      empty.dataset.demoEmptyResults = '';
+      const message = empty.insertCell();
+      message.colSpan = table.closest('table').tHead.rows[0].cells.length;
+      message.className = 'empty';
+      message.textContent = 'No work matches. Clear a filter or broaden the query.';
+    }
+    if (empty) empty.hidden = visible !== 0;
     table.closest('[data-navigator]').dispatchEvent(new Event('zzira:rows-changed'));
+    if (updatePreview) {
+      const selected = state.previews[scenePath];
+      const row = table.querySelector(`[data-key="${CSS.escape(selected || '')}"]:not([hidden])`) ||
+        table.querySelector('[data-navigator-row]:not([hidden])');
+      if (row) showPreview(row.dataset.key);
+      else {
+        const message = document.createElement('p');
+        message.className = 'empty-state';
+        message.textContent = 'Clear a filter to select a work item.';
+        preview.querySelector('[data-preview-content]').replaceChildren(message);
+      }
+    }
   }
 
   function syncCards() {
@@ -285,7 +349,7 @@
     for (const [lane, status, order] of priorOrder) {
       const column = columns.find(node => node.closest('[data-board-row]').dataset.lane === lane &&
         node.closest('.board-column').dataset.status === status);
-      if (column) order.forEach(key => { if (cards.has(key)) column.append(cards.get(key)); });
+      if (column) column.prepend(...order.map(key => cards.get(key)).filter(Boolean));
     }
     const filter = document.querySelector('[data-board-filter]');
     if (board.dataset.ready) filter.dispatchEvent(new Event('input'));
@@ -493,9 +557,8 @@
   if (config) {
     syncRows();
     syncCards();
-    const chosen = new URLSearchParams(location.search).get('selected');
-    if (chosen && projectFor(chosen) === project) showPreview(chosen);
-    else {
+    const chosen = new URLSearchParams(location.search).get('selected') || state.previews[scenePath];
+    if (!chosen || projectFor(chosen) !== project || !showPreview(chosen)) {
       const initial = preview?.querySelector('[data-preview-key]');
       if (initial) showPreview(initial.dataset.previewKey);
     }
@@ -513,7 +576,7 @@
     saveType,
     filter(form) {
       if (form.matches('.basic-search') && table) {
-        applyWorkFilter();
+        applyWorkFilter(true);
         return true;
       }
       if (form.matches('.board-assignee-filter') && board) {

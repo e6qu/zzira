@@ -392,6 +392,8 @@ const startLiveEditing = (status, text, form) => {
   const version = form.querySelector('input[name=version]');
   const blogTitle = form.querySelector('#wiki-blog-title');
   let publishedTitle = blogTitle?.value;
+  let observedVersion = Number(version?.value || 0);
+  let titleConflict = false;
   let session = '';
   let revision = -1;
   let synced = null;
@@ -497,7 +499,7 @@ const startLiveEditing = (status, text, form) => {
       if (stopped) return;
       const current = text.get();
       const nextVersion = state.version + 1;
-      const publishedMeanwhile = version && nextVersion > Number(version.value);
+      const publishedMeanwhile = version && nextVersion > observedVersion;
       if (typeof state.body === 'string') {
         // The whole document: this editor is new, restarted or far behind.
         if (synced === null && current === initial && initial !== state.body && !publishedMeanwhile) {
@@ -525,10 +527,20 @@ const startLiveEditing = (status, text, form) => {
       // which moves on when someone else publishes meanwhile.
       if (blogTitle && publishedMeanwhile) {
         if (blogTitle.value === publishedTitle) blogTitle.value = state.title;
+        else if (state.title !== publishedTitle) titleConflict = true;
         publishedTitle = state.title;
       }
-      if (version && state.version) version.value = String(nextVersion);
-      if (offline || status.hidden) say('Live editing is on: changes merge with everyone editing this page as you type.');
+      const resolvedTitleConflict = titleConflict && blogTitle.value === publishedTitle;
+      if (resolvedTitleConflict) titleConflict = false;
+      if (version && state.version) {
+        observedVersion = nextVersion;
+        // The text merges live, but two different titles need a decision.
+        // Keep the submitted version stale so the server returns the editor
+        // with both the submitted title and a link to the latest version.
+        if (!titleConflict) version.value = String(nextVersion);
+      }
+      if (titleConflict) say('Someone published a different title. Save to review the conflict, or enter the published title to continue.');
+      else if (offline || status.hidden || resolvedTitleConflict) say('Live editing is on: changes merge with everyone editing this page as you type.');
       offline = false;
       if (liveDiff(synced, text.get())) window.setTimeout(sync, 50);
     } catch {

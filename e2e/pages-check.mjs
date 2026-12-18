@@ -121,10 +121,24 @@ try {
   await page.reload();
   await expect(createdRow).toContainText('Check receipt delivery');
   await expect(createdRow).toContainText('In Progress');
+  await expect(navigatorPreview).toHaveAttribute('data-preview-key', createdKey);
+  const sortKey = frame.locator('[data-demo-sort="key"]');
+  await expect(sortKey).toHaveAccessibleName('Sort by Key');
+  await sortKey.click();
+  const order = await rows.evaluateAll(items => items.map(row => Number(row.dataset.key.split('-').at(-1))));
+  const ascending = [...order].sort((a, b) => a - b);
+  expect(order).toEqual(ascending);
+  await sortKey.click();
+  await expect.poll(() => rows.evaluateAll(items => items.map(row => Number(row.dataset.key.split('-').at(-1))))).toEqual([...order].reverse());
+  await expect(navigatorPreview).toHaveAttribute('data-preview-key', createdKey);
   const search = frame.getByRole('region', { name: 'Search work' });
   await search.getByLabel('Contains text').fill('Check receipt delivery');
   await search.getByRole('button', { name: 'Search', exact: true }).click();
   await expect(frame.locator('[data-navigator-row]:visible')).toHaveCount(1);
+  await search.getByLabel('Contains text').fill('Nothing in this workspace matches this');
+  await search.getByRole('button', { name: 'Search', exact: true }).click();
+  await expect(frame.getByText('No work matches. Clear a filter or broaden the query.')).toBeVisible();
+  await expect(navigatorPreview).toHaveCount(0);
   await scene.selectOption('kanban');
   await expect(frame.locator('.board-column[data-status="st_inprogress"]').locator(createdCard)).toHaveCount(1);
 

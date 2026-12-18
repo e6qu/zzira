@@ -61,6 +61,11 @@ All 19 Jira Cloud filter and filter-sharing operations under
   the outbox, retries delivery, and records result counts and errors. The last
   result count reflects the subscriber's own view. Emails link directly to
   work items.
+  Delivery checks the subscriber's current filter access and group-subscription
+  permission. An unavailable recipient is reported while delivery continues
+  to the remaining recipients. Finite schedules send their final email and
+  then show no upcoming runs. Schedules skip local times that disappear when
+  clocks move forward.
 
 - **Sharing.** Sharing a filter with anyone beyond the people it names needs
   the **Create shared objects** global permission, which every workspace grants

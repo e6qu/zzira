@@ -225,6 +225,22 @@ test('people editing the same blog post keep each other\'s changes as they type'
   await expect(demo).toHaveURL(new RegExp(`${postURL}$`));
   await expect(demo.locator('main')).toContainText('Draft: Notes. Approved.');
   await expect(ana.getByLabel('Title', { exact: true })).toHaveValue(`Published ${stamp}`);
+
+  await demo.goto(`${postURL}?edit=true`);
+  const anaTitle = ana.getByLabel('Title', { exact: true });
+  await anaTitle.fill('Team announcement');
+  await demo.getByLabel('Title', { exact: true }).fill('Release announcement');
+  await demo.getByRole('button', { name: 'Save blog post', exact: true }).click();
+  await expect(demo.getByRole('heading', { name: 'Release announcement', exact: true })).toBeVisible();
+  await expect(ana.locator('[data-wiki-live-sync]')).toContainText('Someone published a different title');
+  await expect(anaTitle).toHaveValue('Team announcement');
+  const conflict = ana.waitForResponse(response => response.request().method() === 'POST' && response.url() === ana.url());
+  await ana.getByRole('button', { name: 'Save blog post', exact: true }).click();
+  expect((await conflict).status()).toBe(409);
+  await expect(anaTitle).toHaveValue('Team announcement');
+  await expect(ana.getByRole('alert')).toContainText('the blog post changed');
+  await demo.reload();
+  await expect(demo.getByRole('heading', { name: 'Release announcement', exact: true })).toBeVisible();
 });
 
 test('a stale blog save keeps the newer post and history can restore an earlier version', async ({ browser, request }) => {

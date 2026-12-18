@@ -76,7 +76,7 @@ func TestReportSubscriptionsEmailEachRecipientTheReportAsTheySeeIt(t *testing.T)
 			}
 			return "RS created vs resolved", "Date,Created\n2026-09-13,2\n2026-09-14,1\n", nil
 		}}
-	exec(`UPDATE report_subscriptions SET next_run_at=$2 WHERE id=$1`, subscription.ID, now.Add(-time.Minute))
+	exec(`UPDATE report_subscriptions SET next_run_at=$2,cron_expression='0 59 8 14 9 ? 2026' WHERE id=$1`, subscription.ID, now.Add(-time.Minute))
 	if err := runner.DrainOnce(ctx, workspaceID); err != nil {
 		t.Fatal(err)
 	}
@@ -85,6 +85,11 @@ func TestReportSubscriptionsEmailEachRecipientTheReportAsTheySeeIt(t *testing.T)
 	}
 	var state string
 	var count int
+	var exhausted bool
+	if err := st.Pool.QueryRow(ctx, `SELECT next_run_at IS NULL FROM report_subscriptions WHERE id=$1`, subscription.ID).Scan(&exhausted); err != nil || !exhausted {
+		t.Fatalf("final occurrence should clear the next run, exhausted=%v err=%v", exhausted, err)
+	}
+	exec(`UPDATE report_subscriptions SET cron_expression='0 8 * * 1' WHERE id=$1`, subscription.ID)
 	if err := st.Pool.QueryRow(ctx, `SELECT state,result_count FROM report_subscription_runs WHERE subscription_id=$1`, subscription.ID).Scan(&state, &count); err != nil || state != "SUCCEEDED" || count != 2 {
 		t.Fatalf("run = %s %d, %v", state, count, err)
 	}

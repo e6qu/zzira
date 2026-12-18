@@ -228,7 +228,7 @@ func (r *ReportSubscriptionRunner) enqueueDue(ctx context.Context, workspaceID s
 	if err != nil {
 		return err
 	}
-	next, err := nextSubscriptionRun(expression, timezone, scheduled)
+	next, err := subscriptionNextRunAfterDue(expression, timezone, scheduled)
 	if err != nil {
 		return err
 	}

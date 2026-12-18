@@ -95,7 +95,7 @@
         <details>
           <summary class="btn">Email results</summary>
           <div class="filter-subscription-panel">
-            {{range .Subscriptions}}<form method="post" action="/filters/{{$row.Filter.JiraID}}"><input type="hidden" name="action" value="unsubscribe"><input type="hidden" name="subscriptionId" value="{{.ID}}"><span><strong>{{.Schedule}} in {{if .Timezone}}{{.Timezone}}{{else}}UTC{{end}}</strong>{{if .NextRunAt}}<small>Next {{.NextRunAt}}</small>{{end}}{{if .LastResultCount}}<small>Last run matched {{.LastResultCount}} work items</small>{{end}}{{if .LastError}}<small class="filter-subscription-error">{{.LastError}}</small>{{end}}</span><button class="btn" type="submit">Remove schedule</button></form>{{end}}
+            {{range .Subscriptions}}<form method="post" action="/filters/{{$row.Filter.JiraID}}"><input type="hidden" name="action" value="unsubscribe"><input type="hidden" name="subscriptionId" value="{{.ID}}"><span><strong>{{.Schedule}} in {{if .Timezone}}{{.Timezone}}{{else}}UTC{{end}}</strong>{{if .NextRunAt}}<small>Next {{.NextRunAt}}</small>{{else if .Enabled}}<small>No upcoming runs</small>{{end}}{{if .LastResultCount}}<small>Last run matched {{.LastResultCount}} work items</small>{{end}}{{if .LastError}}<small class="filter-subscription-error">{{.LastError}}</small>{{end}}</span><button class="btn" type="submit">Remove schedule</button></form>{{end}}
             <form class="filter-edit-form" method="post" action="/filters/{{.Filter.JiraID}}">
               <input type="hidden" name="action" value="subscribe">
               <div class="filter-schedule-fields">

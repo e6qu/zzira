@@ -18,9 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// errNotLegacySchedule marks an expression that is not one of the five-field
-// daily or weekly schedules, so the caller reads it as a cron expression.
-var errNotLegacySchedule = errors.New("not a five-field schedule")
+var errSubscriptionScheduleExhausted = errors.New("that schedule never comes around")
 
 // nextSubscriptionRun is when a filter, dashboard or report subscription next
 // runs. The editors saved five-field daily and weekly schedules long before
@@ -35,9 +33,9 @@ func nextSubscriptionRun(expression, timezone string, after time.Time) (time.Tim
 		}
 		location = loaded
 	}
-	next, err := nextLegacySubscriptionRun(expression, location, after)
-	if !errors.Is(err, errNotLegacySchedule) {
-		return next, err
+	expression, err := subscriptionCronExpression(expression)
+	if err != nil {
+		return time.Time{}, err
 	}
 	schedule, parseErr := cron.Parse(expression)
 	if parseErr != nil {
@@ -45,41 +43,44 @@ func nextSubscriptionRun(expression, timezone string, after time.Time) (time.Tim
 	}
 	moment, ok := schedule.Next(after, location)
 	if !ok {
-		return time.Time{}, fmt.Errorf("%w: that schedule never comes around", ErrFilterValidation)
+		return time.Time{}, fmt.Errorf("%w: %w", ErrFilterValidation, errSubscriptionScheduleExhausted)
 	}
 	return moment.UTC(), nil
 }
 
-func nextLegacySubscriptionRun(expression string, location *time.Location, after time.Time) (time.Time, error) {
+func subscriptionCronExpression(expression string) (string, error) {
 	parts := strings.Fields(expression)
 	if len(parts) != 5 {
-		return time.Time{}, errNotLegacySchedule
+		return expression, nil
 	}
 	if parts[2] != "*" || parts[3] != "*" || parts[0] != "0" || (parts[4] != "*" && len(parts[4]) != 1) {
-		return time.Time{}, fmt.Errorf("%w: a five-field schedule runs daily or weekly on the hour", ErrFilterValidation)
+		return "", fmt.Errorf("%w: a five-field schedule runs daily or weekly on the hour", ErrFilterValidation)
 	}
 	hour, err := strconv.Atoi(parts[1])
 	if err != nil || hour < 0 || hour > 23 {
-		return time.Time{}, fmt.Errorf("%w: schedule hour must be between 0 and 23", ErrFilterValidation)
+		return "", fmt.Errorf("%w: schedule hour must be between 0 and 23", ErrFilterValidation)
 	}
-	local := after.In(location)
-	candidate := time.Date(local.Year(), local.Month(), local.Day(), hour, 0, 0, 0, location)
 	if parts[4] == "*" {
-		if !candidate.After(after) {
-			candidate = candidate.AddDate(0, 0, 1)
-		}
-		return candidate.UTC(), nil
+		return fmt.Sprintf("0 0 %d ? * *", hour), nil
 	}
 	weekday, err := strconv.Atoi(parts[4])
 	if err != nil || weekday < 0 || weekday > 6 {
-		return time.Time{}, fmt.Errorf("%w: schedule weekday must be between 0 and 6", ErrFilterValidation)
+		return "", fmt.Errorf("%w: schedule weekday must be between 0 and 6", ErrFilterValidation)
 	}
-	days := (weekday - int(candidate.Weekday()) + 7) % 7
-	candidate = candidate.AddDate(0, 0, days)
-	if !candidate.After(after) {
-		candidate = candidate.AddDate(0, 0, 7)
+	return fmt.Sprintf("0 0 %d ? * %d", hour, weekday+1), nil
+}
+
+// A due occurrence still needs delivery when it is the last one. A NULL
+// next_run_at stops scheduling while the final run remains claimable.
+func subscriptionNextRunAfterDue(expression, timezone string, due time.Time) (*time.Time, error) {
+	next, err := nextSubscriptionRun(expression, timezone, due)
+	if errors.Is(err, errSubscriptionScheduleExhausted) {
+		return nil, nil
 	}
-	return candidate.UTC(), nil
+	if err != nil {
+		return nil, err
+	}
+	return &next, nil
 }
 
 // FilterSubscriptionInput is one subscription as its owner describes it: when
@@ -281,9 +282,9 @@ type FilterSubscriptionRunner struct {
 }
 
 type claimedFilterSubscription struct {
-	RunID, SubscriptionID                          int64
-	WorkspaceID, FilterID, FilterName, JQL, UserID string
-	Recipients                                     []string
+	RunID, SubscriptionID         int64
+	WorkspaceID, FilterID, UserID string
+	Recipients                    []string
 	// GroupID is the group this subscription emails, and EmailWhenEmpty
 	// whether a filter that matches nothing is still worth sending.
 	GroupID        string
@@ -347,7 +348,7 @@ func (r *FilterSubscriptionRunner) enqueueDue(ctx context.Context, workspaceID s
 	if err != nil {
 		return err
 	}
-	next, err := nextSubscriptionRun(expression, timezone, scheduled)
+	next, err := subscriptionNextRunAfterDue(expression, timezone, scheduled)
 	if err != nil {
 		return err
 	}
@@ -363,7 +364,7 @@ func (r *FilterSubscriptionRunner) enqueueDue(ctx context.Context, workspaceID s
 func (r *FilterSubscriptionRunner) claim(ctx context.Context, workspaceID string) (*claimedFilterSubscription, error) {
 	run := &claimedFilterSubscription{}
 	var raw []byte
-	err := r.Store.Pool.QueryRow(ctx, `WITH candidate AS (SELECT fr.id FROM filter_subscription_runs fr JOIN filter_subscriptions fs ON fs.id=fr.subscription_id JOIN filters f ON f.id=fs.filter_id WHERE f.workspace_id=$1 AND fs.enabled AND fr.attempts<8 AND ((fr.state IN ('PENDING','FAILED') AND fr.available_at<=$2) OR (fr.state='RUNNING' AND fr.claimed_at<$2-interval '5 minutes')) ORDER BY fr.scheduled_for,fr.id FOR UPDATE OF fr SKIP LOCKED LIMIT 1), claimed AS (UPDATE filter_subscription_runs fr SET state='RUNNING',attempts=attempts+1,claimed_at=$2 FROM candidate WHERE fr.id=candidate.id RETURNING fr.*) SELECT c.id,c.subscription_id,c.scheduled_for,f.workspace_id,f.id,f.name,f.jql,fs.user_id,fs.recipients,COALESCE(fs.group_id::text,''),fs.email_when_empty FROM claimed c JOIN filter_subscriptions fs ON fs.id=c.subscription_id JOIN filters f ON f.id=fs.filter_id`, workspaceID, r.now()).Scan(&run.RunID, &run.SubscriptionID, &run.ScheduledFor, &run.WorkspaceID, &run.FilterID, &run.FilterName, &run.JQL, &run.UserID, &raw, &run.GroupID, &run.EmailWhenEmpty)
+	err := r.Store.Pool.QueryRow(ctx, `WITH candidate AS (SELECT fr.id FROM filter_subscription_runs fr JOIN filter_subscriptions fs ON fs.id=fr.subscription_id JOIN filters f ON f.id=fs.filter_id WHERE f.workspace_id=$1 AND fs.enabled AND fr.attempts<8 AND ((fr.state IN ('PENDING','FAILED') AND fr.available_at<=$2) OR (fr.state='RUNNING' AND fr.claimed_at<$2-interval '5 minutes')) ORDER BY fr.scheduled_for,fr.id FOR UPDATE OF fr SKIP LOCKED LIMIT 1), claimed AS (UPDATE filter_subscription_runs fr SET state='RUNNING',attempts=attempts+1,claimed_at=$2 FROM candidate WHERE fr.id=candidate.id RETURNING fr.*) SELECT c.id,c.subscription_id,c.scheduled_for,f.workspace_id,f.id,fs.user_id,fs.recipients,COALESCE(fs.group_id::text,''),fs.email_when_empty FROM claimed c JOIN filter_subscriptions fs ON fs.id=c.subscription_id JOIN filters f ON f.id=fs.filter_id`, workspaceID, r.now()).Scan(&run.RunID, &run.SubscriptionID, &run.ScheduledFor, &run.WorkspaceID, &run.FilterID, &run.UserID, &raw, &run.GroupID, &run.EmailWhenEmpty)
 	if err == nil {
 		err = json.Unmarshal(raw, &run.Recipients)
 	}
@@ -394,7 +395,18 @@ func filterSubscriptionHTML(filterName string, issues []*models.Issue, total int
 }
 
 func (r *FilterSubscriptionRunner) execute(ctx context.Context, run *claimedFilterSubscription) (int, error) {
-	query, err := jql.Parse(run.JQL)
+	var filterName, expression string
+	err := r.Store.Pool.QueryRow(ctx, `SELECT f.name,f.jql FROM filters f
+		WHERE f.workspace_id=$1 AND f.id=$3 AND `+filterAccess+`
+		AND EXISTS(SELECT 1 FROM memberships m JOIN users u ON u.id=m.user_id AND u.active
+			WHERE m.workspace_id=f.workspace_id AND m.user_id=$2)`, run.WorkspaceID, run.UserID, run.FilterID).Scan(&filterName, &expression)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, errors.New("the subscriber can no longer view this filter")
+	}
+	if err != nil {
+		return 0, err
+	}
+	query, err := jql.Parse(expression)
 	if err != nil {
 		return 0, err
 	}
@@ -407,6 +419,13 @@ func (r *FilterSubscriptionRunner) execute(ctx context.Context, run *claimedFilt
 	}
 	recipients := run.Recipients
 	if run.GroupID != "" {
+		allowed, err := r.Store.HasGlobalPermission(ctx, run.WorkspaceID, run.UserID, "MANAGE_GROUP_FILTER_SUBSCRIPTIONS")
+		if err != nil {
+			return 0, err
+		}
+		if !allowed {
+			return 0, errors.New("the subscriber can no longer subscribe groups")
+		}
 		// A group subscription reaches the group's active members, read when
 		// the mail is sent rather than when it was scheduled.
 		members, memberErr := r.Store.groupSubscriptionRecipients(ctx, run.WorkspaceID, run.GroupID)
@@ -429,13 +448,17 @@ func (r *FilterSubscriptionRunner) execute(ctx context.Context, run *claimedFilt
 	if err != nil {
 		return 0, err
 	}
-	subject := strings.NewReplacer("\r", " ", "\n", " ").Replace("ZZIRA filter: " + run.FilterName)
+	subject := strings.NewReplacer("\r", " ", "\n", " ").Replace("ZZIRA filter: " + filterName)
 	baseURL := strings.TrimRight(r.BaseURL, "/")
+	var failures []string
 	for _, id := range recipients {
-		var email string
-		err = r.Store.Pool.QueryRow(ctx, `SELECT u.email FROM users u JOIN memberships m ON m.user_id=u.id WHERE m.workspace_id=$1 AND u.id=$2 AND u.active`, run.WorkspaceID, id).Scan(&email)
+		email, name, active, err := r.Store.subscriptionRecipientEmail(ctx, run.WorkspaceID, id)
 		if err != nil {
-			return ownerTotal, fmt.Errorf("recipient %s is unavailable", id)
+			return ownerTotal, err
+		}
+		if !active {
+			failures = append(failures, name+" is no longer an active member of this site")
+			continue
 		}
 		issues, total := ownerIssues, ownerTotal
 		if id != run.UserID {
@@ -447,7 +470,7 @@ func (r *FilterSubscriptionRunner) execute(ctx context.Context, run *claimedFilt
 		if total == 0 && !run.EmailWhenEmpty {
 			continue
 		}
-		lines := []string{fmt.Sprintf("%d work items match %s.", total, run.FilterName), ""}
+		lines := []string{fmt.Sprintf("%d work items match %s.", total, filterName), ""}
 		for _, issue := range issues {
 			lines = append(lines, issue.Key+"  "+issue.Summary+"  "+baseURL+"/browse/"+issue.Key)
 		}
@@ -455,9 +478,12 @@ func (r *FilterSubscriptionRunner) execute(ctx context.Context, run *claimedFilt
 			lines = append(lines, "", fmt.Sprintf("Showing the first %d results.", len(issues)))
 		}
 		dedupe := fmt.Sprintf("filter-subscription:%d:%s", run.RunID, id)
-		if _, err = r.Store.Pool.Exec(ctx, `INSERT INTO email_outbox(workspace_id,recipient,subject,body,html_body,dedupe_key) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`, run.WorkspaceID, email, subject, strings.Join(lines, "\n"), filterSubscriptionHTML(run.FilterName, issues, total), dedupe); err != nil {
+		if _, err = r.Store.Pool.Exec(ctx, `INSERT INTO email_outbox(workspace_id,recipient,subject,body,html_body,dedupe_key) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`, run.WorkspaceID, email, subject, strings.Join(lines, "\n"), filterSubscriptionHTML(filterName, issues, total), dedupe); err != nil {
 			return ownerTotal, err
 		}
+	}
+	if len(failures) > 0 {
+		return ownerTotal, errors.New(strings.Join(failures, "; "))
 	}
 	return ownerTotal, nil
 }
