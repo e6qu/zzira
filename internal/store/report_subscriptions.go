@@ -307,7 +307,7 @@ func (r *ReportSubscriptionRunner) execute(ctx context.Context, run *claimedRepo
 		subject := strings.NewReplacer("\r", " ", "\n", " ").Replace("ZZIRA report: " + title)
 		body := strings.Join([]string{title, link, "", "The report's data, as in its CSV download:", "", data}, "\n")
 		dedupe := fmt.Sprintf("report-subscription:%d:%s", run.RunID, recipient)
-		if _, err = r.Store.Pool.Exec(ctx, `INSERT INTO email_outbox(workspace_id,recipient,subject,body,html_body,dedupe_key) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`, run.WorkspaceID, email, subject, body, reportSubscriptionHTML(title, run.Report, records), dedupe); err != nil {
+		if err = r.Store.queueSubscriptionEmail(ctx, "report_subscription_runs", run.RunID, run.Attempt, run.WorkspaceID, email, subject, body, reportSubscriptionHTML(title, run.Report, records), dedupe); err != nil {
 			return rows, err
 		}
 	}

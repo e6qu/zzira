@@ -164,6 +164,14 @@ func TestReportSubscriptionsEmailEachRecipientTheReportAsTheySeeIt(t *testing.T)
 	if err != nil || newClaim.RunID != oldClaim.RunID || newClaim.Attempt != oldClaim.Attempt+1 {
 		t.Fatalf("replacement claim = %+v, %v", newClaim, err)
 	}
+	blocked[viewerID] = false
+	oldClaim.Recipients = []string{viewerID}
+	if _, err := runner.execute(ctx, oldClaim); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Pool.QueryRow(ctx, `SELECT count(*) FROM email_outbox WHERE workspace_id=$1`, workspaceID).Scan(&emails); err != nil || emails != 2 {
+		t.Fatalf("emails after stale attempt = %d, %v", emails, err)
+	}
 	if err := runner.finish(ctx, oldClaim, 0, errors.New("old worker failed")); err != nil {
 		t.Fatal(err)
 	}

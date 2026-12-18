@@ -488,7 +488,7 @@ func (r *DashboardSubscriptionRunner) execute(ctx context.Context, run *claimedD
 		lines := append([]string{dashboard.Name, base + "/dashboards/" + dashboard.ID, ""}, summaries...)
 		gadgets = len(list)
 		dedupe := fmt.Sprintf("dashboard-subscription:%d:%s", run.RunID, recipient)
-		if _, err = r.Store.Pool.Exec(ctx, `INSERT INTO email_outbox(workspace_id,recipient,subject,body,html_body,dedupe_key) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`, run.WorkspaceID, email, subject, strings.Join(lines, "\n"), dashboardSubscriptionHTML(dashboard.Name, dashboard.ID, summaries), dedupe); err != nil {
+		if err = r.Store.queueSubscriptionEmail(ctx, "dashboard_subscription_runs", run.RunID, run.Attempt, run.WorkspaceID, email, subject, strings.Join(lines, "\n"), dashboardSubscriptionHTML(dashboard.Name, dashboard.ID, summaries), dedupe); err != nil {
 			return gadgets, err
 		}
 	}

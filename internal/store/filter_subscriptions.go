@@ -366,6 +366,16 @@ func (r *FilterSubscriptionRunner) enqueueDue(ctx context.Context, workspaceID s
 // query records that timeout and returns only runs that can still be tried.
 const subscriptionLeaseFailure = "Delivery did not finish before its final attempt expired."
 
+// Holding the run row through the insert lets each recipient's email be
+// queued only while this attempt still owns the run.
+func (s *Store) queueSubscriptionEmail(ctx context.Context, runTable string, runID int64, attempt int, ws, email, subject, body, htmlBody, dedupe string) error {
+	_, err := s.Pool.Exec(ctx, `INSERT INTO email_outbox(workspace_id,recipient,subject,body,html_body,dedupe_key)
+		SELECT $1,$2,$3,$4,$5,$6 FROM `+pgx.Identifier{runTable}.Sanitize()+`
+		WHERE id=$7 AND state='RUNNING' AND attempts=$8 FOR SHARE
+		ON CONFLICT(dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`, ws, email, subject, body, htmlBody, dedupe, runID, attempt)
+	return err
+}
+
 func (r *FilterSubscriptionRunner) claim(ctx context.Context, workspaceID string) (*claimedFilterSubscription, error) {
 	run := &claimedFilterSubscription{}
 	var raw []byte
@@ -503,7 +513,7 @@ func (r *FilterSubscriptionRunner) execute(ctx context.Context, run *claimedFilt
 			lines = append(lines, "", fmt.Sprintf("Showing the first %d results.", len(issues)))
 		}
 		dedupe := fmt.Sprintf("filter-subscription:%d:%s", run.RunID, id)
-		if _, err = r.Store.Pool.Exec(ctx, `INSERT INTO email_outbox(workspace_id,recipient,subject,body,html_body,dedupe_key) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`, run.WorkspaceID, email, subject, strings.Join(lines, "\n"), filterSubscriptionHTML(filterName, issues, total), dedupe); err != nil {
+		if err = r.Store.queueSubscriptionEmail(ctx, "filter_subscription_runs", run.RunID, run.Attempt, run.WorkspaceID, email, subject, strings.Join(lines, "\n"), filterSubscriptionHTML(filterName, issues, total), dedupe); err != nil {
 			return ownerTotal, err
 		}
 	}
