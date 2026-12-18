@@ -106,6 +106,20 @@ test('people editing the same page keep each other\'s changes as they type', asy
   await ana.getByRole('button', { name: 'Save page', exact: true }).click();
   await expect(ana.getByRole('heading', { name: title, level: 1 })).toBeVisible();
   await expect(ana.locator('main')).toContainText('Draft: Plan. Approved. Next.');
+
+  await demo.goto(editURL);
+  await ana.goto(editURL);
+  await expect(ana.locator('[data-wiki-live-sync]')).toContainText('Live editing is on');
+  await ana.getByLabel('Page title').fill('Team plan');
+  await demo.getByLabel('Page title').fill('Release plan');
+  await demo.getByRole('button', { name: 'Save page', exact: true }).click();
+  await expect(demo.getByRole('heading', { name: 'Release plan', exact: true })).toBeVisible();
+  await expect(ana.locator('[data-wiki-live-sync]')).toContainText('Someone published a different title');
+  const conflict = ana.waitForResponse(response => response.request().method() === 'POST' && response.url() === ana.url());
+  await ana.getByRole('button', { name: 'Save page', exact: true }).click();
+  expect((await conflict).status()).toBe(409);
+  await expect(ana.getByLabel('Page title')).toHaveValue('Team plan');
+  await expect(ana.getByRole('link', { name: 'Open the latest version in a new tab' })).toBeVisible();
 });
 
 test('live edits made offline stay on the device and merge when back online', async ({ browser }) => {

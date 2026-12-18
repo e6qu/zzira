@@ -28,18 +28,55 @@ type WikiVersionBody struct {
 	Title, Body string
 }
 
-func lockWritablePublishedContent(ctx context.Context, tx pgx.Tx, ws, actor, contentType, id string) error {
+// Draft changes and live edits lock the published content first, so they
+// serialize with each other and with publication.
+func lockWikiDraftSource(ctx context.Context, tx pgx.Tx, ws, actor, contentType, id string) (lockedWikiContent, bool, error) {
+	var content lockedWikiContent
+	var writable bool
+	var query string
 	switch contentType {
 	case "page":
-		_, err := lockWritablePage(ctx, tx, ws, actor, id, "current")
-		return err
+		query = `SELECT p.id::text,p.title,p.body,p.version,p.status,(` + wikiSpaceCanUpdatePage + ` AND ` + wikiPageRestrictionWritable + `)
+			FROM wiki_pages p JOIN wiki_spaces s ON s.id=p.space_id
+			WHERE s.workspace_id=$1 AND ` + wikiSpaceVisible + ` AND ` + wikiPageVisible + ` AND p.id::text=$3 FOR UPDATE OF p`
 	case "blogpost":
-		var locked string
-		return tx.QueryRow(ctx, `SELECT b.id::text FROM wiki_blog_posts b JOIN wiki_spaces s ON s.id=b.space_id
-			WHERE s.workspace_id=$1 AND `+wikiBlogPostWritable+` AND `+wikiBlogPostVisible+` AND b.id::text=$3 AND b.status='current'
-			FOR UPDATE OF b`, ws, actor, id).Scan(&locked)
+		query = `SELECT b.id::text,b.title,b.body,b.version,b.status,(` + wikiSpaceCanUpdateBlogPost + ` AND ` + wikiBlogPostAuthorWritable + `)
+			FROM wiki_blog_posts b JOIN wiki_spaces s ON s.id=b.space_id
+			WHERE s.workspace_id=$1 AND ` + wikiSpaceVisible + ` AND ` + wikiBlogPostVisible + ` AND b.id::text=$3 FOR UPDATE OF b`
+	default:
+		return content, false, fmt.Errorf("%w: drafts belong to pages and blog posts", ErrWikiValidation)
 	}
-	return fmt.Errorf("%w: drafts belong to pages and blog posts", ErrWikiValidation)
+	err := tx.QueryRow(ctx, query, ws, actor, id).Scan(&content.ID, &content.Title, &content.Body, &content.Version, &content.Status, &writable)
+	return content, writable, err
+}
+
+func lockWritablePublishedContent(ctx context.Context, tx pgx.Tx, ws, actor, contentType, id string) error {
+	content, writable, err := lockWikiDraftSource(ctx, tx, ws, actor, contentType, id)
+	if err != nil {
+		return err
+	}
+	if !writable || content.Status != "current" {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+const wikiContentDraftFields = `title,body,author_id,
+	to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"')`
+
+func scanWikiContentDraft(row pgx.Row, contentType, id string) (*WikiContentDraft, error) {
+	draft := &WikiContentDraft{ContentType: contentType, ContentID: id, Body: models.WikiBody{Representation: "storage"}}
+	if err := row.Scan(&draft.Title, &draft.Body.Value, &draft.AuthorID, &draft.CreatedAt, &draft.UpdatedAt); err != nil {
+		return nil, err
+	}
+	return draft, nil
+}
+
+func upsertWikiContentDraft(ctx context.Context, tx pgx.Tx, ws, actor, contentType, id, title, body string) (*WikiContentDraft, error) {
+	return scanWikiContentDraft(tx.QueryRow(ctx, `INSERT INTO wiki_content_drafts(workspace_id,content_type,content_id,title,body,author_id)
+		VALUES($1,$2,$3::bigint,$4,$5,$6)
+		ON CONFLICT (content_type,content_id) DO UPDATE SET title=EXCLUDED.title,body=EXCLUDED.body,author_id=EXCLUDED.author_id,updated_at=now()
+		RETURNING `+wikiContentDraftFields, ws, contentType, id, title, body, actor), contentType, id)
 }
 
 // SaveWikiContentDraft saves the draft of a published page or blog post,
@@ -63,16 +100,17 @@ func (s *Store) SaveWikiContentDraft(ctx context.Context, ws, actor, contentType
 	if err = lockWritablePublishedContent(ctx, tx, ws, actor, contentType, id); err != nil {
 		return nil, err
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO wiki_content_drafts(workspace_id,content_type,content_id,title,body,author_id)
-		VALUES($1,$2,$3::bigint,$4,$5,$6)
-		ON CONFLICT (content_type,content_id) DO UPDATE SET title=EXCLUDED.title,body=EXCLUDED.body,author_id=EXCLUDED.author_id,updated_at=now()`,
-		ws, contentType, id, title, body.Value, actor); err != nil {
+	draft, err := upsertWikiContentDraft(ctx, tx, ws, actor, contentType, id, title, body.Value)
+	if err != nil {
+		return nil, err
+	}
+	if err = deleteWikiLiveDocument(ctx, tx, ws, contentType, id); err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return s.WikiContentDraft(ctx, ws, actor, contentType, id)
+	return draft, nil
 }
 
 // WikiContentDraft reads the draft of published content. Only people who may
@@ -100,15 +138,8 @@ func (s *Store) WikiContentDraft(ctx context.Context, ws, user, contentType, id 
 	if !canEdit {
 		return nil, pgx.ErrNoRows
 	}
-	draft := &WikiContentDraft{ContentType: contentType, ContentID: id, Body: models.WikiBody{Representation: "storage"}}
-	err = s.Pool.QueryRow(ctx, `SELECT title,body,author_id,
-		to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"')
-		FROM wiki_content_drafts WHERE workspace_id=$1 AND content_type=$2 AND content_id::text=$3`, ws, contentType, id).
-		Scan(&draft.Title, &draft.Body.Value, &draft.AuthorID, &draft.CreatedAt, &draft.UpdatedAt)
-	if err != nil {
-		return nil, err
-	}
-	return draft, nil
+	return scanWikiContentDraft(s.Pool.QueryRow(ctx, `SELECT `+wikiContentDraftFields+`
+		FROM wiki_content_drafts WHERE workspace_id=$1 AND content_type=$2 AND content_id::text=$3`, ws, contentType, id), contentType, id)
 }
 
 // DiscardWikiContentDraft throws away the draft of published content.
@@ -127,6 +158,9 @@ func (s *Store) DiscardWikiContentDraft(ctx context.Context, ws, actor, contentT
 	}
 	if tag.RowsAffected() == 0 {
 		return pgx.ErrNoRows
+	}
+	if err = deleteWikiLiveDocument(ctx, tx, ws, contentType, id); err != nil {
+		return err
 	}
 	return tx.Commit(ctx)
 }

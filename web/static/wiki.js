@@ -312,7 +312,14 @@ const renderStorage = (storage) => {
     }
     if (node.prefix || !allowed.has(node.localName)) return undefined;
     const element = document.createElement(node.localName);
-    if (node.localName === 'a' && node.getAttribute('href')) element.setAttribute('href', node.getAttribute('href'));
+    for (const attr of node.attributes) {
+      if (node.localName !== 'a' || attr.name !== 'href') return undefined;
+      const href = attr.value.trim();
+      let url;
+      try { url = new URL(href, window.location.origin); } catch { return undefined; }
+      if (href.startsWith('//') || /[\\\r\n\t]/.test(attr.value) || url.username || url.password || !['https:', 'http:', 'mailto:'].includes(url.protocol)) return undefined;
+      element.setAttribute('href', attr.value);
+    }
     for (const child of node.childNodes) {
       const drawn = draw(child);
       if (drawn === undefined) return undefined;
@@ -388,10 +395,11 @@ const liveCursorLayer = () => {
   return layer;
 };
 
-const startLiveEditing = (status, text, form) => {
+const startLiveEditing = (status, text, form, useSource) => {
   const version = form.querySelector('input[name=version]');
-  const blogTitle = form.querySelector('#wiki-blog-title');
-  let publishedTitle = blogTitle?.value;
+  const title = form.querySelector('input[name=title]');
+  const retained = status.hasAttribute('data-live-retained');
+  let sharedTitle = retained ? null : title?.value;
   let observedVersion = Number(version?.value || 0);
   let titleConflict = false;
   let session = '';
@@ -404,6 +412,11 @@ const startLiveEditing = (status, text, form) => {
   let offline = false;
   let cursors = [];
   let request;
+  const showText = (value) => {
+    if (text.set(value) === false) {
+      text = useSource(value);
+    }
+  };
   // Edits not yet shared are kept on this device, so closing the page or
   // reloading it offline loses nothing: the next editor on this page starts
   // from them and merges them like any unsent typing.
@@ -502,7 +515,7 @@ const startLiveEditing = (status, text, form) => {
       const publishedMeanwhile = version && nextVersion > observedVersion;
       if (typeof state.body === 'string') {
         // The whole document: this editor is new, restarted or far behind.
-        if (synced === null && current === initial && initial !== state.body && !publishedMeanwhile) {
+        if (retained && synced === null && current === initial && initial !== state.body && !publishedMeanwhile) {
           // The page opened with text of its own, such as a save the server
           // refused, so that text is kept and shared as this editor's change.
           synced = state.body;
@@ -510,14 +523,14 @@ const startLiveEditing = (status, text, form) => {
           const base = synced === null ? initial : synced;
           const merged = liveMerge(base, current, [liveDiff(base, state.body)].filter(Boolean));
           synced = state.body;
-          if (merged.local !== current) text.set(merged.local);
+          if (merged.local !== current) showText(merged.local);
         }
       } else if (state.applied) {
         synced = sent;
       } else if (state.changes.length) {
         const merged = liveMerge(synced, current, state.changes);
         synced = merged.synced;
-        if (merged.local !== current) text.set(merged.local);
+        if (merged.local !== current) showText(merged.local);
       }
       session = state.session;
       revision = state.revision;
@@ -525,12 +538,12 @@ const startLiveEditing = (status, text, form) => {
       drawCursors();
       // Publishing saves the version after the one the session started from,
       // which moves on when someone else publishes meanwhile.
-      if (blogTitle && publishedMeanwhile) {
-        if (blogTitle.value === publishedTitle) blogTitle.value = state.title;
-        else if (state.title !== publishedTitle) titleConflict = true;
-        publishedTitle = state.title;
+      if (title && typeof state.title === 'string') {
+        if (title.value === sharedTitle) title.value = state.title;
+        else if (publishedMeanwhile && state.title !== sharedTitle) titleConflict = true;
+        sharedTitle = state.title;
       }
-      const resolvedTitleConflict = titleConflict && blogTitle.value === publishedTitle;
+      const resolvedTitleConflict = titleConflict && title.value === sharedTitle;
       if (resolvedTitleConflict) titleConflict = false;
       if (version && state.version) {
         observedVersion = nextVersion;
@@ -560,7 +573,7 @@ const startLiveEditing = (status, text, form) => {
       session = kept.session;
       revision = kept.revision;
       synced = kept.synced;
-      text.set(kept.text);
+      showText(kept.text);
       say('Your changes from before are back and merge when live editing connects.');
     }
     keep();
@@ -571,13 +584,20 @@ const startLiveEditing = (status, text, form) => {
     window.clearTimeout(pending);
     pending = window.setTimeout(sync, 250);
   };
-  text.element.addEventListener('input', soon);
-  text.element.addEventListener('input', drawCursors);
-  text.element.addEventListener('scroll', drawCursors);
+  form.addEventListener('input', (event) => {
+    if (event.target !== text.element) return;
+    soon();
+    drawCursors();
+  });
+  form.addEventListener('scroll', (event) => { if (event.target === text.element) drawCursors(); }, true);
   window.addEventListener('scroll', drawCursors, { passive: true });
   window.addEventListener('resize', drawCursors);
-  text.element.addEventListener('compositionstart', () => { composing = true; });
-  text.element.addEventListener('compositionend', () => { composing = false; soon(); });
+  form.addEventListener('compositionstart', (event) => { if (event.target === text.element) composing = true; });
+  form.addEventListener('compositionend', (event) => {
+    if (event.target !== text.element) return;
+    composing = false;
+    soon();
+  });
   const timer = window.setInterval(sync, 1000);
   form.addEventListener('submit', () => { stopped = true; window.clearInterval(timer); request?.abort(); drawCursors(); });
   window.addEventListener('pagehide', () => {
@@ -712,7 +732,7 @@ const richText = (editor, serialize) => {
   get: () => [...editor.childNodes].map(serialize).join(''),
   set: (storage) => {
     const nodes = renderStorage(storage);
-    if (!nodes) return;
+    if (!nodes) return false;
     const focused = document.activeElement === editor;
     const offset = focused ? caretOffset(editor) : null;
     const before = editor.textContent;
@@ -1067,7 +1087,16 @@ document.addEventListener('DOMContentLoaded', () => {
     document.execCommand('insertText', false, event.clipboardData.getData('text/plain'));
   });
   form.addEventListener('submit', () => {
-    source.value = [...editor.childNodes].map(serialize).join('');
+    if (!editor.hidden) source.value = [...editor.childNodes].map(serialize).join('');
   });
-  if (liveSync) startLiveEditing(liveSync, richText(editor, serialize), form);
+  if (liveSync) startLiveEditing(liveSync, richText(editor, serialize), form, (storage) => {
+    const focused = document.activeElement === editor;
+    editor.hidden = true;
+    toolbar.hidden = true;
+    source.hidden = false;
+    source.value = storage;
+    document.querySelector('#wiki-body-label').htmlFor = source.id;
+    if (focused) source.focus();
+    return textareaText(source);
+  });
 });

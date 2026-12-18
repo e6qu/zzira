@@ -3,12 +3,14 @@ package commands_test
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"testing"
 
 	"github.com/e6qu/zzira/internal/commands"
 	"github.com/e6qu/zzira/internal/models"
 	"github.com/e6qu/zzira/internal/store"
+	"github.com/jackc/pgx/v5"
 )
 
 func TestWikiLiveDocumentsMergeEditorsInRevisionOrder(t *testing.T) {
@@ -113,6 +115,9 @@ func TestWikiLiveDocumentsMergeEditorsInRevisionOrder(t *testing.T) {
 	if _, err := st.ApplyWikiLiveChanges(ctx, ws, ana, "page", page.ID, session, 3, []store.WikiLiveChange{{Position: 999, Delete: 1}}, nil); !errors.Is(err, store.ErrWikiValidation) {
 		t.Fatalf("out of range error = %v", err)
 	}
+	if _, err := st.ApplyWikiLiveChanges(ctx, ws, ana, "page", page.ID, session, 3, []store.WikiLiveChange{{Position: 3, Delete: math.MaxInt}}, nil); !errors.Is(err, store.ErrWikiValidation) {
+		t.Fatalf("oversized delete error = %v", err)
+	}
 	// Text that is not yet valid storage is shared but not drafted.
 	if _, err := st.ApplyWikiLiveChanges(ctx, ws, ana, "page", page.ID, session, 3, []store.WikiLiveChange{{Position: 0, Insert: "<stro"}}, nil); err != nil {
 		t.Fatal(err)
@@ -134,13 +139,19 @@ func TestWikiLiveDocumentsMergeEditorsInRevisionOrder(t *testing.T) {
 		t.Fatalf("old session error = %v", err)
 	}
 
-	// Closing ends the session, and the next editor starts a new one.
-	if err := st.CloseWikiLiveDocument(ctx, ws, "page", page.ID); err != nil {
+	// Discarding ends the session, including for editors who are still open.
+	if _, err := st.ApplyWikiLiveChanges(ctx, ws, ben, "page", page.ID, restarted.Session, 0, []store.WikiLiveChange{{Position: 3, Insert: "Draft "}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := st.WikiLiveDocument(ctx, ws, ben, "page", page.ID, restarted.Session, 0, nil)
-	if err != nil || reopened.Session == restarted.Session || reopened.Body == nil {
+	if err := service.DiscardWikiContentDraft(ctx, ws, ana, "page", page.ID); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := st.ApplyWikiLiveChanges(ctx, ws, ben, "page", page.ID, restarted.Session, 1, []store.WikiLiveChange{{Position: 3, Insert: "Old "}}, nil)
+	if !errors.Is(err, store.ErrWikiLiveStale) || reopened.Session == restarted.Session || reopened.Body == nil || *reopened.Body != "<p>Shipped</p>" {
 		t.Fatalf("reopened = %+v, %v", reopened, err)
+	}
+	if _, err := st.WikiContentDraft(ctx, ws, ana, "page", page.ID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("discarded draft lookup error = %v", err)
 	}
 
 	// A blog post is edited live the same way, with its own draft.
@@ -163,10 +174,18 @@ func TestWikiLiveDocumentsMergeEditorsInRevisionOrder(t *testing.T) {
 	if pageDoc, err := st.WikiLiveDocument(ctx, ws, ben, "page", page.ID, reopened.Session, 0, nil); err != nil || pageDoc.Body != nil {
 		t.Fatalf("page document after blog post edit = %+v, %v", pageDoc, err)
 	}
+	// An explicit draft replacement becomes the text and title editors see.
+	if _, err := service.SaveWikiContentDraft(ctx, ws, ana, "blogpost", post.ID, "Revised notes", models.WikiBody{Representation: "storage", Value: "<p>Replacement</p>"}); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := st.WikiLiveDocument(ctx, ws, ben, "blogpost", post.ID, postDoc.Session, 1, nil)
+	if err != nil || latest.Session == postDoc.Session || latest.Title != "Revised notes" || latest.Body == nil || *latest.Body != "<p>Replacement</p>" {
+		t.Fatalf("replaced blog draft = %+v, %v", latest, err)
+	}
 	if _, err := service.SaveWikiBlogPost(ctx, ws, ana, models.WikiBlogPost{ID: post.ID, SpaceID: space.ID, Title: "Update", Status: "current", Body: models.WikiBody{Representation: "storage", Value: "<p>Published notes</p>"}, Version: models.WikiVersion{Number: post.Version.Number + 1}}); err != nil {
 		t.Fatal(err)
 	}
-	if restartedPost, err := st.WikiLiveDocument(ctx, ws, ben, "blogpost", post.ID, postDoc.Session, 1, nil); err != nil || restartedPost.Session == postDoc.Session || restartedPost.Body == nil || *restartedPost.Body != "<p>Published notes</p>" {
+	if restartedPost, err := st.WikiLiveDocument(ctx, ws, ben, "blogpost", post.ID, latest.Session, 0, nil); err != nil || restartedPost.Session == latest.Session || restartedPost.Body == nil || *restartedPost.Body != "<p>Published notes</p>" {
 		t.Fatalf("restarted blog post document = %+v, %v", restartedPost, err)
 	}
 	if _, err := st.WikiLiveDocument(ctx, ws, ana, "comment", post.ID, "", -1, nil); !errors.Is(err, store.ErrWikiValidation) {
