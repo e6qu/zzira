@@ -176,8 +176,8 @@ func (s *Store) CopyWikiPage(ctx context.Context, ws, actor, pageID string, opti
 	return copyID, tx.Commit(ctx)
 }
 
-func readablePageForCopy(ctx context.Context, tx pgx.Tx, ws, actor, pageID string) (lockedPage, string, *string, error) {
-	var page lockedPage
+func readablePageForCopy(ctx context.Context, tx pgx.Tx, ws, actor, pageID string) (lockedWikiContent, string, *string, error) {
+	var page lockedWikiContent
 	var spaceID string
 	var parentID *string
 	err := tx.QueryRow(ctx, `SELECT p.id::text,p.title,p.body,p.version,p.status,p.space_id::text,p.parent_id::text

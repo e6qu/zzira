@@ -256,7 +256,7 @@ func (s *Store) ClearWikiPageContentState(ctx context.Context, ws, actor, pageID
 	return updated, tx.Commit(ctx)
 }
 
-type lockedPage struct {
+type lockedWikiContent struct {
 	ID      string
 	Title   string
 	Body    string
@@ -264,8 +264,8 @@ type lockedPage struct {
 	Status  string
 }
 
-func lockWritablePage(ctx context.Context, tx pgx.Tx, ws, actor, pageID, status string) (lockedPage, error) {
-	var page lockedPage
+func lockWritablePage(ctx context.Context, tx pgx.Tx, ws, actor, pageID, status string) (lockedWikiContent, error) {
+	var page lockedWikiContent
 	err := tx.QueryRow(ctx, `SELECT p.id::text,p.title,p.body,p.version,p.status
 		FROM wiki_pages p JOIN wiki_spaces s ON s.id=p.space_id
 		WHERE s.workspace_id=$1 AND `+wikiSpaceVisible+` AND `+wikiPageVisible+`
@@ -276,7 +276,7 @@ func lockWritablePage(ctx context.Context, tx pgx.Tx, ws, actor, pageID, status 
 }
 
 // publishContentState writes the new version that carries the state change.
-func publishContentState(ctx context.Context, tx pgx.Tx, actor string, page lockedPage, stateID, kind string) (string, error) {
+func publishContentState(ctx context.Context, tx pgx.Tx, actor string, page lockedWikiContent, stateID, kind string) (string, error) {
 	var state, stateKind any
 	if stateID != "" {
 		state, stateKind = stateID, kind

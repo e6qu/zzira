@@ -151,6 +151,48 @@ func TestReportSubscriptionsEmailEachRecipientTheReportAsTheySeeIt(t *testing.T)
 		lastError != "Person "+viewerID+" can no longer open the report; Person "+leaverID+" is no longer an active member of this site" {
 		t.Fatalf("last error = %q, %v", lastError, err)
 	}
+
+	// A worker can finish after its lease expired and another worker retried
+	// the same run. Only the current claim may publish a result.
+	now = now.Add(time.Minute)
+	oldClaim, err := runner.claim(ctx, workspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(6 * time.Minute)
+	newClaim, err := runner.claim(ctx, workspaceID)
+	if err != nil || newClaim.RunID != oldClaim.RunID || newClaim.Attempt != oldClaim.Attempt+1 {
+		t.Fatalf("replacement claim = %+v, %v", newClaim, err)
+	}
+	blocked[viewerID] = false
+	oldClaim.Recipients = []string{viewerID}
+	if _, err := runner.execute(ctx, oldClaim); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Pool.QueryRow(ctx, `SELECT count(*) FROM email_outbox WHERE workspace_id=$1`, workspaceID).Scan(&emails); err != nil || emails != 2 {
+		t.Fatalf("emails after stale attempt = %d, %v", emails, err)
+	}
+	if err := runner.finish(ctx, oldClaim, 0, errors.New("old worker failed")); err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.finish(ctx, newClaim, 3, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Pool.QueryRow(ctx, `SELECT state,result_count FROM report_subscription_runs WHERE id=$1`, newClaim.RunID).Scan(&state, &count); err != nil || state != "SUCCEEDED" || count != 3 {
+		t.Fatalf("retried run = %s %d, %v", state, count, err)
+	}
+	// An interrupted final attempt becomes a visible failure after its lease.
+	exec(`UPDATE report_subscription_runs SET state='RUNNING',attempts=8,claimed_at=$2 WHERE id=$1`, newClaim.RunID, now)
+	now = now.Add(6 * time.Minute)
+	if err := runner.DrainOnce(ctx, workspaceID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Pool.QueryRow(ctx, `SELECT state,attempts FROM report_subscription_runs WHERE id=$1`, newClaim.RunID).Scan(&state, &count); err != nil || state != "FAILED" || count != 8 {
+		t.Fatalf("expired final attempt = %s %d, %v", state, count, err)
+	}
+	if err := st.Pool.QueryRow(ctx, `SELECT last_error FROM report_subscriptions WHERE id=$1`, subscription.ID).Scan(&lastError); err != nil || lastError != subscriptionLeaseFailure {
+		t.Fatalf("final attempt error = %q, %v", lastError, err)
+	}
 	if err := st.DeleteReportSubscription(ctx, workspaceID, viewerID, report, subscription.ID); err == nil {
 		t.Fatal("someone else removed the owner's report email")
 	}

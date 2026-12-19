@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"unicode/utf16"
 
-	"github.com/e6qu/zzira/internal/models"
 	"github.com/e6qu/zzira/internal/wikimarkup"
 	"github.com/jackc/pgx/v5"
 )
@@ -64,72 +63,44 @@ type WikiLiveDocument struct {
 // page or blog post the actor may edit and locks it for the rest of the
 // transaction. A document left behind by a version published since it opened
 // restarts from the content, so no one keeps editing text already out of date.
-func (s *Store) lockWikiLiveDocument(ctx context.Context, tx pgx.Tx, ws, actor, kind, id string) (liveDocumentRow, error) {
-	row := liveDocumentRow{kind: kind}
-	var (
-		allowed     bool
-		err         error
-		contentID   string
-		status      string
-		title, body string
-		published   int
-	)
-	switch kind {
-	case "page":
-		if allowed, err = s.CanUpdateWikiPage(ctx, ws, actor, id); err != nil {
-			return row, err
-		}
-		page, pageErr := s.WikiPage(ctx, ws, actor, id)
-		if pageErr != nil {
-			return row, pageErr
-		}
-		contentID, status, title, body, published = page.ID, page.Status, page.Title, page.Body.Value, page.Version.Number
-	case "blogpost":
-		if allowed, err = s.CanUpdateWikiBlogPost(ctx, ws, actor, id); err != nil {
-			return row, err
-		}
-		post, postErr := s.WikiBlogPost(ctx, ws, actor, id)
-		if postErr != nil {
-			return row, postErr
-		}
-		contentID, status, title, body, published = post.ID, post.Status, post.Title, post.Body.Value, post.Version.Number
-	default:
-		return row, fmt.Errorf("%w: live editing is for pages and blog posts", ErrWikiValidation)
+func lockWikiLiveDocument(ctx context.Context, tx pgx.Tx, ws, actor, kind, id string) (liveDocumentRow, error) {
+	row := liveDocumentRow{kind: kind, contentID: id}
+	published, writable, err := lockWikiDraftSource(ctx, tx, ws, actor, kind, id)
+	if err != nil {
+		return row, err
 	}
-	if !allowed {
+	if !writable {
 		return row, fmt.Errorf("%w: you cannot edit this content", ErrProjectPermission)
 	}
-	if status != "current" {
+	if published.Status != "current" {
 		return row, fmt.Errorf("%w: live editing is for published content", ErrWikiValidation)
 	}
-	if draft, draftErr := s.WikiContentDraft(ctx, ws, actor, kind, contentID); draftErr == nil {
-		title, body = draft.Title, draft.Body.Value
-	} else if !errors.Is(draftErr, pgx.ErrNoRows) {
-		return row, draftErr
+	err = tx.QueryRow(ctx, `SELECT session_id,revision,base_version,title,body FROM wiki_live_documents
+		WHERE content_type=$1 AND content_id=$2::bigint`, kind, id).
+		Scan(&row.session, &row.revision, &row.version, &row.title, &row.body)
+	if err == nil && row.version == published.Version {
+		return row, nil
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO wiki_live_documents(workspace_id,content_type,content_id,session_id,base_version,title,body)
-		VALUES($1,$2,$3::bigint,$4,$5,$6,$7) ON CONFLICT (content_type,content_id) DO NOTHING`, ws, kind, contentID, NewID("live"), published, title, body); err != nil {
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return row, err
 	}
-	if err = tx.QueryRow(ctx, `SELECT content_id::text,session_id,revision,base_version,title,body FROM wiki_live_documents
-		WHERE content_type=$1 AND content_id=$2::bigint FOR UPDATE`, kind, contentID).
-		Scan(&row.contentID, &row.session, &row.revision, &row.version, &row.title, &row.body); err != nil {
+	if err == nil {
+		if err := deleteWikiLiveDocument(ctx, tx, ws, kind, id); err != nil {
+			return row, err
+		}
+	}
+
+	row.session, row.version, row.revision = NewID("live"), published.Version, 0
+	row.title, row.body = published.Title, published.Body
+	err = tx.QueryRow(ctx, `SELECT title,body FROM wiki_content_drafts
+		WHERE workspace_id=$1 AND content_type=$2 AND content_id=$3::bigint`, ws, kind, id).
+		Scan(&row.title, &row.body)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return row, err
 	}
-	if row.version != published {
-		row.session, row.version, row.title, row.body, row.revision = NewID("live"), published, title, body, 0
-		if _, err = tx.Exec(ctx, `DELETE FROM wiki_live_changes WHERE content_type=$1 AND content_id=$2::bigint`, kind, contentID); err != nil {
-			return row, err
-		}
-		if _, err = tx.Exec(ctx, `DELETE FROM wiki_live_cursors WHERE content_type=$1 AND content_id=$2::bigint`, kind, contentID); err != nil {
-			return row, err
-		}
-		if _, err = tx.Exec(ctx, `UPDATE wiki_live_documents SET session_id=$3,base_version=$4,title=$5,body=$6,revision=0,updated_at=now()
-			WHERE content_type=$1 AND content_id=$2::bigint`, kind, contentID, row.session, row.version, row.title, row.body); err != nil {
-			return row, err
-		}
-	}
-	return row, nil
+	_, err = tx.Exec(ctx, `INSERT INTO wiki_live_documents(workspace_id,content_type,content_id,session_id,base_version,title,body)
+		VALUES($1,$2,$3::bigint,$4,$5,$6,$7)`, ws, kind, id, row.session, row.version, row.title, row.body)
+	return row, err
 }
 
 type liveDocumentRow struct {
@@ -185,7 +156,7 @@ func (s *Store) WikiLiveDocument(ctx context.Context, ws, actor, kind, id, sessi
 		return WikiLiveDocument{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	row, err := s.lockWikiLiveDocument(ctx, tx, ws, actor, kind, id)
+	row, err := lockWikiLiveDocument(ctx, tx, ws, actor, kind, id)
 	if err != nil {
 		return WikiLiveDocument{}, err
 	}
@@ -240,7 +211,7 @@ func keepWikiLiveCursor(ctx context.Context, tx pgx.Tx, row liveDocumentRow, act
 // applyWikiLiveChange splices one change into UTF-16 text, refusing one that
 // reaches past the text or splits a character in two.
 func applyWikiLiveChange(units []uint16, change WikiLiveChange) ([]uint16, error) {
-	if change.Position < 0 || change.Delete < 0 || change.Position+change.Delete > len(units) {
+	if change.Position < 0 || change.Position > len(units) || change.Delete < 0 || change.Delete > len(units)-change.Position {
 		return nil, fmt.Errorf("%w: the change reaches past the document", ErrWikiValidation)
 	}
 	splits := func(at int) bool {
@@ -270,7 +241,7 @@ func (s *Store) ApplyWikiLiveChanges(ctx context.Context, ws, actor, kind, id, s
 		return WikiLiveDocument{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	row, err := s.lockWikiLiveDocument(ctx, tx, ws, actor, kind, id)
+	row, err := lockWikiLiveDocument(ctx, tx, ws, actor, kind, id)
 	if err != nil {
 		return WikiLiveDocument{}, err
 	}
@@ -330,21 +301,20 @@ func (s *Store) ApplyWikiLiveChanges(ctx context.Context, ws, actor, kind, id, s
 	if document.Cursors, err = keepWikiLiveCursor(ctx, tx, row, actor, selection); err != nil {
 		return WikiLiveDocument{}, err
 	}
+	if _, renderErr := wikimarkup.Render(row.body); renderErr == nil {
+		if _, err := upsertWikiContentDraft(ctx, tx, ws, actor, row.kind, row.contentID, row.title, row.body); err != nil {
+			return WikiLiveDocument{}, err
+		}
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return WikiLiveDocument{}, err
 	}
 	document.Revision = row.revision
-	if _, renderErr := wikimarkup.Render(row.body); renderErr == nil {
-		if _, err := s.SaveWikiContentDraft(ctx, ws, actor, row.kind, row.contentID, row.title, models.WikiBody{Representation: "storage", Value: row.body}); err != nil {
-			return document, err
-		}
-	}
 	return document, nil
 }
 
-// CloseWikiLiveDocument ends the live editing session of a page or blog post
-// once its edits are discarded; editors still open reload the content's text.
-func (s *Store) CloseWikiLiveDocument(ctx context.Context, ws, kind, id string) error {
-	_, err := s.Pool.Exec(ctx, `DELETE FROM wiki_live_documents WHERE workspace_id=$1 AND content_type=$2 AND content_id::text=$3`, ws, kind, id)
+// deleteWikiLiveDocument also clears the session's changes and cursors.
+func deleteWikiLiveDocument(ctx context.Context, tx pgx.Tx, ws, kind, id string) error {
+	_, err := tx.Exec(ctx, `DELETE FROM wiki_live_documents WHERE workspace_id=$1 AND content_type=$2 AND content_id=$3::bigint`, ws, kind, id)
 	return err
 }

@@ -116,6 +116,7 @@ type DashboardSubscriptionRunner struct {
 
 type claimedDashboardSubscription struct {
 	RunID, SubscriptionID                           int64
+	Attempt                                         int
 	WorkspaceID, DashboardID, DashboardName, UserID string
 	Recipients                                      []string
 }
@@ -196,14 +197,26 @@ func (r *DashboardSubscriptionRunner) claim(ctx context.Context, workspaceID str
 	run := &claimedDashboardSubscription{}
 	var raw []byte
 	err := r.Store.Pool.QueryRow(ctx, `WITH candidate AS (
-			SELECT dr.id FROM dashboard_subscription_runs dr JOIN dashboard_subscriptions ds ON ds.id=dr.subscription_id JOIN dashboards d ON d.id=ds.dashboard_id
-			WHERE d.workspace_id=$1 AND NOT d.deleted AND ds.enabled AND dr.attempts<8
-			  AND ((dr.state IN ('PENDING','FAILED') AND dr.available_at<=$2) OR (dr.state='RUNNING' AND dr.claimed_at<$2-interval '5 minutes'))
+			SELECT dr.id,dr.attempts>=8 AS exhausted
+			FROM dashboard_subscription_runs dr JOIN dashboard_subscriptions ds ON ds.id=dr.subscription_id JOIN dashboards d ON d.id=ds.dashboard_id
+			WHERE d.workspace_id=$1 AND NOT d.deleted AND ds.enabled
+			  AND ((dr.attempts<8 AND dr.state IN ('PENDING','FAILED') AND dr.available_at<=$2)
+			    OR (dr.state='RUNNING' AND dr.claimed_at<$2-interval '5 minutes'))
 			ORDER BY dr.scheduled_for,dr.id FOR UPDATE OF dr SKIP LOCKED LIMIT 1),
-		claimed AS (UPDATE dashboard_subscription_runs dr SET state='RUNNING',attempts=attempts+1,claimed_at=$2 FROM candidate WHERE dr.id=candidate.id RETURNING dr.*)
-		SELECT c.id,c.subscription_id,d.workspace_id,d.id,d.name,ds.user_id,ds.recipients
-		FROM claimed c JOIN dashboard_subscriptions ds ON ds.id=c.subscription_id JOIN dashboards d ON d.id=ds.dashboard_id`, workspaceID, r.now()).
-		Scan(&run.RunID, &run.SubscriptionID, &run.WorkspaceID, &run.DashboardID, &run.DashboardName, &run.UserID, &raw)
+		claimed AS (UPDATE dashboard_subscription_runs dr SET
+			state=CASE WHEN candidate.exhausted THEN 'FAILED' ELSE 'RUNNING' END,
+			attempts=CASE WHEN candidate.exhausted THEN attempts ELSE attempts+1 END,
+			claimed_at=CASE WHEN candidate.exhausted THEN claimed_at ELSE $2 END,
+			completed_at=CASE WHEN candidate.exhausted THEN $2 END,
+			result_count=CASE WHEN candidate.exhausted THEN 0 END,
+			error=CASE WHEN candidate.exhausted THEN $3 ELSE '' END
+			FROM candidate WHERE dr.id=candidate.id RETURNING dr.*),
+		timed_out AS (UPDATE dashboard_subscriptions ds SET last_run_at=c.completed_at,last_result_count=c.result_count,last_error=c.error
+			FROM claimed c WHERE ds.id=c.subscription_id AND c.state='FAILED')
+		SELECT c.id,c.subscription_id,c.attempts,d.workspace_id,d.id,d.name,ds.user_id,ds.recipients
+		FROM claimed c JOIN dashboard_subscriptions ds ON ds.id=c.subscription_id JOIN dashboards d ON d.id=ds.dashboard_id
+		WHERE c.state='RUNNING'`, workspaceID, r.now(), subscriptionLeaseFailure).
+		Scan(&run.RunID, &run.SubscriptionID, &run.Attempt, &run.WorkspaceID, &run.DashboardID, &run.DashboardName, &run.UserID, &raw)
 	if err == nil {
 		err = json.Unmarshal(raw, &run.Recipients)
 	}
@@ -475,7 +488,7 @@ func (r *DashboardSubscriptionRunner) execute(ctx context.Context, run *claimedD
 		lines := append([]string{dashboard.Name, base + "/dashboards/" + dashboard.ID, ""}, summaries...)
 		gadgets = len(list)
 		dedupe := fmt.Sprintf("dashboard-subscription:%d:%s", run.RunID, recipient)
-		if _, err = r.Store.Pool.Exec(ctx, `INSERT INTO email_outbox(workspace_id,recipient,subject,body,html_body,dedupe_key) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`, run.WorkspaceID, email, subject, strings.Join(lines, "\n"), dashboardSubscriptionHTML(dashboard.Name, dashboard.ID, summaries), dedupe); err != nil {
+		if err = r.Store.queueSubscriptionEmail(ctx, "dashboard_subscription_runs", run.RunID, run.Attempt, run.WorkspaceID, email, subject, strings.Join(lines, "\n"), dashboardSubscriptionHTML(dashboard.Name, dashboard.ID, summaries), dedupe); err != nil {
 			return gadgets, err
 		}
 	}
@@ -496,8 +509,8 @@ func (r *DashboardSubscriptionRunner) finish(ctx context.Context, run *claimedDa
 	_, err := r.Store.Pool.Exec(ctx, `WITH finished AS (
 			UPDATE dashboard_subscription_runs SET state=$2,completed_at=$3::timestamptz,result_count=$4,error=$5,
 			  available_at=CASE WHEN $2='FAILED' THEN $3::timestamptz+make_interval(secs=>LEAST(3600,power(2,attempts)::int*5)) ELSE available_at END
-			WHERE id=$1 AND state='RUNNING' RETURNING subscription_id)
+			WHERE id=$1 AND state='RUNNING' AND attempts=$6 RETURNING subscription_id)
 		UPDATE dashboard_subscriptions ds SET last_run_at=$3::timestamptz,last_result_count=$4,last_error=$5 FROM finished WHERE ds.id=finished.subscription_id`,
-		run.RunID, state, r.now(), count, message)
+		run.RunID, state, r.now(), count, message, run.Attempt)
 	return err
 }

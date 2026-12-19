@@ -283,6 +283,7 @@ type FilterSubscriptionRunner struct {
 
 type claimedFilterSubscription struct {
 	RunID, SubscriptionID         int64
+	Attempt                       int
 	WorkspaceID, FilterID, UserID string
 	Recipients                    []string
 	// GroupID is the group this subscription emails, and EmailWhenEmpty
@@ -361,10 +362,44 @@ func (r *FilterSubscriptionRunner) enqueueDue(ctx context.Context, workspaceID s
 	return tx.Commit(ctx)
 }
 
+// A worker that dies on the last attempt leaves no retries. The claim
+// query records that timeout and returns only runs that can still be tried.
+const subscriptionLeaseFailure = "Delivery did not finish before its final attempt expired."
+
+// Holding the run row through the insert lets each recipient's email be
+// queued only while this attempt still owns the run.
+func (s *Store) queueSubscriptionEmail(ctx context.Context, runTable string, runID int64, attempt int, ws, email, subject, body, htmlBody, dedupe string) error {
+	_, err := s.Pool.Exec(ctx, `INSERT INTO email_outbox(workspace_id,recipient,subject,body,html_body,dedupe_key)
+		SELECT $1,$2,$3,$4,$5,$6 FROM `+pgx.Identifier{runTable}.Sanitize()+`
+		WHERE id=$7 AND state='RUNNING' AND attempts=$8 FOR SHARE
+		ON CONFLICT(dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`, ws, email, subject, body, htmlBody, dedupe, runID, attempt)
+	return err
+}
+
 func (r *FilterSubscriptionRunner) claim(ctx context.Context, workspaceID string) (*claimedFilterSubscription, error) {
 	run := &claimedFilterSubscription{}
 	var raw []byte
-	err := r.Store.Pool.QueryRow(ctx, `WITH candidate AS (SELECT fr.id FROM filter_subscription_runs fr JOIN filter_subscriptions fs ON fs.id=fr.subscription_id JOIN filters f ON f.id=fs.filter_id WHERE f.workspace_id=$1 AND fs.enabled AND fr.attempts<8 AND ((fr.state IN ('PENDING','FAILED') AND fr.available_at<=$2) OR (fr.state='RUNNING' AND fr.claimed_at<$2-interval '5 minutes')) ORDER BY fr.scheduled_for,fr.id FOR UPDATE OF fr SKIP LOCKED LIMIT 1), claimed AS (UPDATE filter_subscription_runs fr SET state='RUNNING',attempts=attempts+1,claimed_at=$2 FROM candidate WHERE fr.id=candidate.id RETURNING fr.*) SELECT c.id,c.subscription_id,c.scheduled_for,f.workspace_id,f.id,fs.user_id,fs.recipients,COALESCE(fs.group_id::text,''),fs.email_when_empty FROM claimed c JOIN filter_subscriptions fs ON fs.id=c.subscription_id JOIN filters f ON f.id=fs.filter_id`, workspaceID, r.now()).Scan(&run.RunID, &run.SubscriptionID, &run.ScheduledFor, &run.WorkspaceID, &run.FilterID, &run.UserID, &raw, &run.GroupID, &run.EmailWhenEmpty)
+	err := r.Store.Pool.QueryRow(ctx, `WITH candidate AS (
+			SELECT fr.id,fr.attempts>=8 AS exhausted
+			FROM filter_subscription_runs fr JOIN filter_subscriptions fs ON fs.id=fr.subscription_id JOIN filters f ON f.id=fs.filter_id
+			WHERE f.workspace_id=$1 AND fs.enabled
+			  AND ((fr.attempts<8 AND fr.state IN ('PENDING','FAILED') AND fr.available_at<=$2)
+			    OR (fr.state='RUNNING' AND fr.claimed_at<$2-interval '5 minutes'))
+			ORDER BY fr.scheduled_for,fr.id FOR UPDATE OF fr SKIP LOCKED LIMIT 1),
+		claimed AS (UPDATE filter_subscription_runs fr SET
+			state=CASE WHEN candidate.exhausted THEN 'FAILED' ELSE 'RUNNING' END,
+			attempts=CASE WHEN candidate.exhausted THEN attempts ELSE attempts+1 END,
+			claimed_at=CASE WHEN candidate.exhausted THEN claimed_at ELSE $2 END,
+			completed_at=CASE WHEN candidate.exhausted THEN $2 END,
+			result_count=CASE WHEN candidate.exhausted THEN 0 END,
+			error=CASE WHEN candidate.exhausted THEN $3 ELSE '' END
+			FROM candidate WHERE fr.id=candidate.id RETURNING fr.*),
+		timed_out AS (UPDATE filter_subscriptions fs SET last_run_at=c.completed_at,last_result_count=c.result_count,last_error=c.error
+			FROM claimed c WHERE fs.id=c.subscription_id AND c.state='FAILED')
+		SELECT c.id,c.subscription_id,c.attempts,c.scheduled_for,f.workspace_id,f.id,fs.user_id,fs.recipients,COALESCE(fs.group_id::text,''),fs.email_when_empty
+		FROM claimed c JOIN filter_subscriptions fs ON fs.id=c.subscription_id JOIN filters f ON f.id=fs.filter_id
+		WHERE c.state='RUNNING'`, workspaceID, r.now(), subscriptionLeaseFailure).
+		Scan(&run.RunID, &run.SubscriptionID, &run.Attempt, &run.ScheduledFor, &run.WorkspaceID, &run.FilterID, &run.UserID, &raw, &run.GroupID, &run.EmailWhenEmpty)
 	if err == nil {
 		err = json.Unmarshal(raw, &run.Recipients)
 	}
@@ -478,7 +513,7 @@ func (r *FilterSubscriptionRunner) execute(ctx context.Context, run *claimedFilt
 			lines = append(lines, "", fmt.Sprintf("Showing the first %d results.", len(issues)))
 		}
 		dedupe := fmt.Sprintf("filter-subscription:%d:%s", run.RunID, id)
-		if _, err = r.Store.Pool.Exec(ctx, `INSERT INTO email_outbox(workspace_id,recipient,subject,body,html_body,dedupe_key) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`, run.WorkspaceID, email, subject, strings.Join(lines, "\n"), filterSubscriptionHTML(filterName, issues, total), dedupe); err != nil {
+		if err = r.Store.queueSubscriptionEmail(ctx, "filter_subscription_runs", run.RunID, run.Attempt, run.WorkspaceID, email, subject, strings.Join(lines, "\n"), filterSubscriptionHTML(filterName, issues, total), dedupe); err != nil {
 			return ownerTotal, err
 		}
 	}
@@ -496,7 +531,7 @@ func (r *FilterSubscriptionRunner) finish(ctx context.Context, run *claimedFilte
 			message = message[:2000]
 		}
 	}
-	_, err := r.Store.Pool.Exec(ctx, `WITH finished AS (UPDATE filter_subscription_runs SET state=$2,completed_at=$3::timestamptz,result_count=$4,error=$5,available_at=CASE WHEN $2='FAILED' THEN $3::timestamptz+make_interval(secs=>LEAST(3600,power(2,attempts)::int*5)) ELSE available_at END WHERE id=$1 AND state='RUNNING' RETURNING subscription_id) UPDATE filter_subscriptions fs SET last_run_at=$3::timestamptz,last_result_count=$4,last_error=$5 FROM finished WHERE fs.id=finished.subscription_id`, run.RunID, state, r.now(), count, message)
+	_, err := r.Store.Pool.Exec(ctx, `WITH finished AS (UPDATE filter_subscription_runs SET state=$2,completed_at=$3::timestamptz,result_count=$4,error=$5,available_at=CASE WHEN $2='FAILED' THEN $3::timestamptz+make_interval(secs=>LEAST(3600,power(2,attempts)::int*5)) ELSE available_at END WHERE id=$1 AND state='RUNNING' AND attempts=$6 RETURNING subscription_id) UPDATE filter_subscriptions fs SET last_run_at=$3::timestamptz,last_result_count=$4,last_error=$5 FROM finished WHERE fs.id=finished.subscription_id`, run.RunID, state, r.now(), count, message, run.Attempt)
 	return err
 }
 

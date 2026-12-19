@@ -41,6 +41,7 @@ type wikiData struct {
 	CanEditTree                           bool
 	ParentContent                         []wikiMoveTarget
 	Page                                  *models.WikiPage
+	PageEditConflict                      bool
 	BlogPost                              *models.WikiBlogPost
 	BlogEditVersion                       int
 	BlogEditConflict                      bool
@@ -1714,6 +1715,7 @@ func (h *Handler) wikiPage(w http.ResponseWriter, r *http.Request, edit bool) {
 				return
 			}
 			status, data.Error = wikiWebError(err)
+			data.PageEditConflict = errors.Is(err, store.ErrWikiConflict)
 		}
 	}
 	if page.ID != "" && page.Status == "current" && canEdit {
@@ -2761,10 +2763,6 @@ func (h *Handler) WikiPageDraftDiscard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := h.Commands.DiscardWikiContentDraft(r.Context(), ws, userID, "page", page.ID)
-	if err == nil {
-		// Editors still open would otherwise write the discarded text back.
-		err = h.Store.CloseWikiLiveDocument(r.Context(), ws, "page", page.ID)
-	}
 	h.finishWikiTreeAction(w, r, err, "/wiki/spaces/"+page.SpaceID+"/pages/"+page.ID)
 }
 

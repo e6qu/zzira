@@ -165,6 +165,7 @@ type ReportSubscriptionRunner struct {
 
 type claimedReportSubscription struct {
 	RunID, SubscriptionID       int64
+	Attempt                     int
 	WorkspaceID, Report, UserID string
 	Recipients                  []string
 }
@@ -245,14 +246,26 @@ func (r *ReportSubscriptionRunner) claim(ctx context.Context, workspaceID string
 	run := &claimedReportSubscription{}
 	var raw []byte
 	err := r.Store.Pool.QueryRow(ctx, `WITH candidate AS (
-			SELECT rr.id FROM report_subscription_runs rr JOIN report_subscriptions rs ON rs.id=rr.subscription_id
-			WHERE rs.workspace_id=$1 AND rs.enabled AND rr.attempts<8
-			  AND ((rr.state IN ('PENDING','FAILED') AND rr.available_at<=$2) OR (rr.state='RUNNING' AND rr.claimed_at<$2-interval '5 minutes'))
+			SELECT rr.id,rr.attempts>=8 AS exhausted
+			FROM report_subscription_runs rr JOIN report_subscriptions rs ON rs.id=rr.subscription_id
+			WHERE rs.workspace_id=$1 AND rs.enabled
+			  AND ((rr.attempts<8 AND rr.state IN ('PENDING','FAILED') AND rr.available_at<=$2)
+			    OR (rr.state='RUNNING' AND rr.claimed_at<$2-interval '5 minutes'))
 			ORDER BY rr.scheduled_for,rr.id FOR UPDATE OF rr SKIP LOCKED LIMIT 1),
-		claimed AS (UPDATE report_subscription_runs rr SET state='RUNNING',attempts=attempts+1,claimed_at=$2 FROM candidate WHERE rr.id=candidate.id RETURNING rr.*)
-		SELECT c.id,c.subscription_id,rs.workspace_id,rs.report,rs.user_id,rs.recipients
-		FROM claimed c JOIN report_subscriptions rs ON rs.id=c.subscription_id`, workspaceID, r.now()).
-		Scan(&run.RunID, &run.SubscriptionID, &run.WorkspaceID, &run.Report, &run.UserID, &raw)
+		claimed AS (UPDATE report_subscription_runs rr SET
+			state=CASE WHEN candidate.exhausted THEN 'FAILED' ELSE 'RUNNING' END,
+			attempts=CASE WHEN candidate.exhausted THEN attempts ELSE attempts+1 END,
+			claimed_at=CASE WHEN candidate.exhausted THEN claimed_at ELSE $2 END,
+			completed_at=CASE WHEN candidate.exhausted THEN $2 END,
+			result_count=CASE WHEN candidate.exhausted THEN 0 END,
+			error=CASE WHEN candidate.exhausted THEN $3 ELSE '' END
+			FROM candidate WHERE rr.id=candidate.id RETURNING rr.*),
+		timed_out AS (UPDATE report_subscriptions rs SET last_run_at=c.completed_at,last_result_count=c.result_count,last_error=c.error
+			FROM claimed c WHERE rs.id=c.subscription_id AND c.state='FAILED')
+		SELECT c.id,c.subscription_id,c.attempts,rs.workspace_id,rs.report,rs.user_id,rs.recipients
+		FROM claimed c JOIN report_subscriptions rs ON rs.id=c.subscription_id
+		WHERE c.state='RUNNING'`, workspaceID, r.now(), subscriptionLeaseFailure).
+		Scan(&run.RunID, &run.SubscriptionID, &run.Attempt, &run.WorkspaceID, &run.Report, &run.UserID, &raw)
 	if err == nil {
 		err = json.Unmarshal(raw, &run.Recipients)
 	}
@@ -294,7 +307,7 @@ func (r *ReportSubscriptionRunner) execute(ctx context.Context, run *claimedRepo
 		subject := strings.NewReplacer("\r", " ", "\n", " ").Replace("ZZIRA report: " + title)
 		body := strings.Join([]string{title, link, "", "The report's data, as in its CSV download:", "", data}, "\n")
 		dedupe := fmt.Sprintf("report-subscription:%d:%s", run.RunID, recipient)
-		if _, err = r.Store.Pool.Exec(ctx, `INSERT INTO email_outbox(workspace_id,recipient,subject,body,html_body,dedupe_key) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`, run.WorkspaceID, email, subject, body, reportSubscriptionHTML(title, run.Report, records), dedupe); err != nil {
+		if err = r.Store.queueSubscriptionEmail(ctx, "report_subscription_runs", run.RunID, run.Attempt, run.WorkspaceID, email, subject, body, reportSubscriptionHTML(title, run.Report, records), dedupe); err != nil {
 			return rows, err
 		}
 	}
@@ -315,8 +328,8 @@ func (r *ReportSubscriptionRunner) finish(ctx context.Context, run *claimedRepor
 	_, err := r.Store.Pool.Exec(ctx, `WITH finished AS (
 			UPDATE report_subscription_runs SET state=$2,completed_at=$3::timestamptz,result_count=$4,error=$5,
 			  available_at=CASE WHEN $2='FAILED' THEN $3::timestamptz+make_interval(secs=>LEAST(3600,power(2,attempts)::int*5)) ELSE available_at END
-			WHERE id=$1 AND state='RUNNING' RETURNING subscription_id)
+			WHERE id=$1 AND state='RUNNING' AND attempts=$6 RETURNING subscription_id)
 		UPDATE report_subscriptions rs SET last_run_at=$3::timestamptz,last_result_count=$4,last_error=$5 FROM finished WHERE rs.id=finished.subscription_id`,
-		run.RunID, state, r.now(), count, message)
+		run.RunID, state, r.now(), count, message, run.Attempt)
 	return err
 }
