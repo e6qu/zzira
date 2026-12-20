@@ -831,24 +831,10 @@ func (h *Handler) RankIssue(w http.ResponseWriter, r *http.Request, boardID stri
 		http.NotFound(w, r)
 		return
 	}
-	if !boardHasStatus(board, r.PostFormValue("status")) {
-		http.Error(w, "status is not a board column", http.StatusBadRequest)
-		return
-	}
-	if err := h.Commands.SetIssueRank(r.Context(), user.ID, wsID,
-		r.PostFormValue("issue"), r.PostFormValue("before"), r.PostFormValue("after"),
-		r.PostFormValue("status")); err != nil {
+	if err := h.Commands.MoveBoardIssue(r.Context(), user.ID, board, r.PostFormValue("issue"),
+		r.PostFormValue("before"), r.PostFormValue("after"), r.PostFormValue("status")); err != nil {
 		http.Error(w, err.Error(), commandErrorStatus(err))
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func boardHasStatus(b *models.Board, statusID string) bool {
-	for _, s := range b.StatusIDs() {
-		if s == statusID {
-			return true
-		}
-	}
-	return false
 }

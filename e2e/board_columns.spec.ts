@@ -72,8 +72,59 @@ test('board administrator names columns, groups statuses and changes the filter'
   await page.getByLabel('Board filter (JQL)').fill(`project = ZZ AND summary ~ "Column card ${stamp}"`);
   await page.getByRole('button', { name: 'Save board settings' }).click();
   await expect(page.getByRole('status')).toContainText('Board settings saved.');
+
+  const createCard = async (label: string, transition: string) => {
+    const response = await request.post('/rest/api/3/issue', { headers: auth,
+      data: { fields: { project: { key: 'ZZ' }, summary: `Column card ${stamp} ${label}`, issuetype: { name: 'Task' } } },
+    });
+    expect(response.status()).toBe(201);
+    const item = (await response.json()).key as string;
+    const moved = await request.post(`/rest/api/3/issue/${item}/transitions`, { headers: auth, data: { transition: { id: transition } } });
+    expect(moved.status()).toBe(204);
+    return item;
+  };
+  const inProgress = await createCard('in progress', '21');
+  const done = await createCard('done', '31');
   await page.goto('/board/brd_default');
-  await expect(page.locator('.board-card')).toHaveCount(1);
+  await expect(page.locator('.board-card')).toHaveCount(3);
+
+  const grouped = page.locator('.board-column[data-status="st_inprogress"]');
+  const order = () => grouped.locator('.board-card').evaluateAll(cards => cards.map(card => (card as HTMLElement).dataset.key));
+  await expect.poll(order).toEqual([inProgress, done]);
+  const handle = page.locator(`.board-card[data-key="${done}"] [data-card-drag]`);
+  const rankPath = '**/board/brd_default/rank';
+  const rankSaved = page.waitForResponse(response => response.url().endsWith('/board/brd_default/rank'));
+  await handle.press('Enter');
+  await handle.press('ArrowUp');
+  expect((await rankSaved).status()).toBe(204);
+  await expect(handle).toBeFocused();
+  await handle.press('Escape');
+  await page.reload();
+  await expect.poll(order).toEqual([done, inProgress]);
+  const current = await request.get(`/rest/api/3/issue/${done}?fields=status`, { headers: auth });
+  expect((await current.json()).fields.status.name).toBe('Done');
+
+  // A stale move returns the card, the count, and keyboard focus to the source.
+  await page.route(rankPath, route => route.fulfill({ status: 409, contentType: 'text/plain', body: 'A neighboring card moved.' }));
+  await handle.press('Enter');
+  await handle.press('ArrowLeft');
+  await expect(page.locator('#sync-banner')).toContainText(`Could not move ${done}. A neighboring card moved.`);
+  await expect.poll(order).toEqual([done, inProgress]);
+  await expect(page.locator('#board-column-st_inprogress .column-count')).toHaveText('2');
+  await expect(handle).toBeFocused();
+  await page.unroute(rankPath);
+
+  // A background sync must reapply the local text filter to the new board.
+  await handle.press('Escape');
+  const search = page.getByRole('searchbox', { name: 'Filter visible cards by text' });
+  await search.fill(done);
+  const incoming = await createCard('new from sync', '21');
+  const incomingCard = page.locator(`.board-card[data-key="${incoming}"]`);
+  await expect(incomingCard).toHaveCount(1, { timeout: 15_000 });
+  await expect(incomingCard).toBeHidden();
+  await expect(page.locator('#board-column-st_inprogress .column-count')).toHaveText('1');
+  await search.clear();
+  await expect(incomingCard).toBeVisible();
 
   // A status left out of every column leaves the board, and the settings page
   // says which statuses those are.

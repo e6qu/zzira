@@ -70,7 +70,7 @@ func (s *Store) UpdateEpicDetails(ctx context.Context, workspaceID, issueID stri
 func (s *Store) EpicsInProjects(ctx context.Context, workspaceID, userID string, projectIDs []string) ([]*models.Issue, error) {
 	rows, err := s.Pool.Query(ctx, searchSelect+" "+searchJoin+`
 		WHERE i.workspace_id=$1 AND i.project_id=ANY($2) AND it.hierarchy_level=1 AND `+VisibleIssuePredicate("i", "$3")+`
-		ORDER BY i.rank, i.key`, workspaceID, projectIDs, userID)
+		ORDER BY i.rank COLLATE "C", i.key COLLATE "C"`, workspaceID, projectIDs, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -92,7 +92,7 @@ func (s *Store) EpicsInProjects(ctx context.Context, workspaceID, userID string,
 func (s *Store) ParentWorkInProjects(ctx context.Context, workspaceID, userID string, projectIDs []string) ([]*models.Issue, error) {
 	rows, err := s.Pool.Query(ctx, searchSelect+" "+searchJoin+`
 		WHERE i.workspace_id=$1 AND i.project_id=ANY($2) AND COALESCE(ito.hierarchy_level,it.hierarchy_level)>=1 AND `+VisibleIssuePredicate("i", "$3")+`
-		ORDER BY COALESCE(ito.hierarchy_level,it.hierarchy_level) DESC, i.rank, i.key`, workspaceID, projectIDs, userID)
+		ORDER BY COALESCE(ito.hierarchy_level,it.hierarchy_level) DESC, i.rank COLLATE "C", i.key COLLATE "C"`, workspaceID, projectIDs, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +175,7 @@ func (s *Store) SearchScoped(ctx context.Context, workspaceID, userID string, c 
 	where += " AND " + VisibleIssuePredicate("i", fmt.Sprintf("$%d", len(args)))
 	order := strings.TrimSpace(c.OrderSQL)
 	if order == "" {
-		order = "i.rank, i.key"
+		order = `i.rank COLLATE "C", i.key COLLATE "C"`
 	}
 	if scope != "" {
 		// Scope arguments may also be used by an order the caller gives, such
@@ -224,12 +224,12 @@ func (s *Store) RankAround(ctx context.Context, workspaceID, issueID, beforeID, 
 	var lo, hi string
 	if beforeID != "" {
 		hi = referenceRank
-		if err := s.Pool.QueryRow(ctx, `SELECT COALESCE(max(rank),'') FROM issues WHERE workspace_id=$1 AND rank<$2 AND id<>$3`, workspaceID, referenceRank, issueID).Scan(&lo); err != nil {
+		if err := s.Pool.QueryRow(ctx, `SELECT COALESCE(max(rank COLLATE "C"),'') FROM issues WHERE workspace_id=$1 AND rank COLLATE "C"<$2 AND id<>$3`, workspaceID, referenceRank, issueID).Scan(&lo); err != nil {
 			return "", err
 		}
 	} else {
 		lo = referenceRank
-		if err := s.Pool.QueryRow(ctx, `SELECT COALESCE(min(rank),'') FROM issues WHERE workspace_id=$1 AND rank>$2 AND id<>$3`, workspaceID, referenceRank, issueID).Scan(&hi); err != nil {
+		if err := s.Pool.QueryRow(ctx, `SELECT COALESCE(min(rank COLLATE "C"),'') FROM issues WHERE workspace_id=$1 AND rank COLLATE "C">$2 AND id<>$3`, workspaceID, referenceRank, issueID).Scan(&hi); err != nil {
 			return "", err
 		}
 	}

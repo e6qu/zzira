@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/e6qu/zzira/internal/models"
 	"github.com/e6qu/zzira/internal/store"
 )
 
@@ -134,17 +135,48 @@ func TestWorkItemCommandsCheckProjectPermissions(t *testing.T) {
 	_, _, err = svc.TransitionIssue(ctx, actor, "ws_default", issue.ID, "21")
 	refused(err, "TRANSITION_ISSUES")
 	grant("SCHEDULE_ISSUES", "anyone", "")
-	refused(svc.SetIssueRank(ctx, actor, "ws_default", issue.ID, "", "", "st_inprogress"), "TRANSITION_ISSUES")
+	refused(svc.MoveBoardIssue(ctx, actor, board, issue.ID, "", "", "st_inprogress"), "TRANSITION_ISSUES")
 	grant("TRANSITION_ISSUES", "anyone", "")
-	allowed(svc.SetIssueRank(ctx, actor, "ws_default", issue.ID, "", "", "st_inprogress"))
+	allowed(svc.MoveBoardIssue(ctx, actor, board, issue.ID, "", "", "st_inprogress"))
 	moved, err := st.IssueByIDOrKey(ctx, "ws_default", issue.ID)
 	allowed(err)
 	if moved.Status.ID != "st_inprogress" {
 		t.Fatalf("the drag left the status at %s", moved.Status.ID)
 	}
+	if err := svc.MoveBoardIssue(ctx, actor, board, issue.ID, other.ID, "", "st_done"); !errors.Is(err, store.ErrIssueConcurrentUpdate) {
+		t.Fatalf("a drag with a neighbor in the wrong column = %v", err)
+	}
+	afterRefusal, err := st.IssueByIDOrKey(ctx, "ws_default", issue.ID)
+	allowed(err)
+	if afterRefusal.Status.ID != moved.Status.ID || afterRefusal.Rank != moved.Rank {
+		t.Fatal("a refused rank move changed the issue")
+	}
 	// A move no transition makes is refused rather than written directly.
-	if err := svc.SetIssueRank(ctx, actor, "ws_default", issue.ID, "", "", "st_missing"); !errors.Is(err, ErrNoTransitionToStatus) {
+	board.Columns = append(board.Columns, models.BoardColumn{Name: "Unavailable", StatusIDs: []string{"st_missing"}})
+	if err := svc.MoveBoardIssue(ctx, actor, board, issue.ID, "", "", "st_missing"); !errors.Is(err, ErrNoTransitionToStatus) {
 		t.Fatalf("a drag to a status no transition reaches = %v", err)
+	}
+	// Older work items can have the same default rank. Their previous order
+	// must survive when a card is dropped between them.
+	last, _, err := svc.CreateIssue(ctx, create)
+	allowed(err)
+	_, err = st.Pool.Exec(ctx, `UPDATE issues SET rank='u' WHERE id=ANY($1)`, []string{other.ID, last.ID})
+	allowed(err)
+	allowed(svc.MoveBoardIssue(ctx, actor, board, issue.ID, last.ID, other.ID, "st_todo"))
+	between, err := st.IssueByIDOrKey(ctx, "ws_default", issue.ID)
+	allowed(err)
+	first, err := st.IssueByIDOrKey(ctx, "ws_default", other.ID)
+	allowed(err)
+	if between.Status.ID != "st_todo" || !(first.Rank < between.Rank && between.Rank < "u") {
+		t.Fatalf("split tied ranks yielded %q, %q, u with status %s", first.Rank, between.Rank, between.Status.ID)
+	}
+	doneColumn := board.ColumnOfStatus("st_done")
+	board.Columns[doneColumn].StatusIDs = []string{"st_missing", "st_done"}
+	allowed(svc.MoveBoardIssue(ctx, actor, board, last.ID, "", "", "st_done"))
+	grouped, err := st.IssueByIDOrKey(ctx, "ws_default", last.ID)
+	allowed(err)
+	if grouped.Status.ID != "st_done" {
+		t.Fatalf("a grouped column with an unavailable first status left the issue at %s", grouped.Status.ID)
 	}
 
 	// Link issues.

@@ -176,7 +176,7 @@ func appendProjectChildLifecycleActions(ctx context.Context, tx pgx.Tx, project 
 		}
 	}
 	for _, sprint := range sprints {
-		rows, sprintIssueErr := tx.Query(ctx, `SELECT sprint_id,issue_id,rank FROM sprint_issues WHERE sprint_id=$1 ORDER BY rank,issue_id`, sprint.ID)
+		rows, sprintIssueErr := tx.Query(ctx, `SELECT sprint_id,issue_id,rank FROM sprint_issues WHERE sprint_id=$1 ORDER BY rank COLLATE "C",issue_id`, sprint.ID)
 		if sprintIssueErr != nil {
 			return sprintIssueErr
 		}

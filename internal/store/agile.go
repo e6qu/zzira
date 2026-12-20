@@ -60,9 +60,29 @@ func (s *Store) SetIssueRank(ctx context.Context, actorID, workspaceID, issueID,
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	if _, err := lockIssueProject(ctx, tx, workspaceID, issueID); err != nil {
+		return nil, err
+	}
 	if _, err := tx.Exec(ctx, `UPDATE issues SET rank=$3 WHERE id=$1 AND workspace_id=$2`, issueID, workspaceID, rank); err != nil {
 		return nil, err
 	}
+	action, err := appendIssueRank(ctx, tx, actorID, workspaceID, issueID)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return action, nil
+}
+
+func lockIssueProject(ctx context.Context, tx pgx.Tx, workspaceID, issueID string) (string, error) {
+	var projectID string
+	err := tx.QueryRow(ctx, `SELECT p.id FROM projects p JOIN issues i ON i.project_id=p.id WHERE i.workspace_id=$1 AND i.id=$2 FOR UPDATE OF p`, workspaceID, issueID).Scan(&projectID)
+	return projectID, err
+}
+
+func appendIssueRank(ctx context.Context, tx pgx.Tx, actorID, workspaceID, issueID string) (*models.Action, error) {
 	seq, err := nextSeq(ctx, tx, workspaceID)
 	if err != nil {
 		return nil, err
@@ -82,40 +102,94 @@ func (s *Store) SetIssueRank(ctx context.Context, actorID, workspaceID, issueID,
 	if err := appendAction(ctx, tx, action); err != nil {
 		return nil, err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
-	}
 	return action, nil
 }
 
-// RankBetween computes a rank between adjacent issues in a project+status
-// column. beforeID is the next issue and afterID is the preceding issue, as
-// defined by Jira's rankBeforeIssue and rankAfterIssue API fields.
-func (s *Store) RankBetween(ctx context.Context, workspaceID, projectID, statusID, beforeID, afterID string) (string, error) {
-	fetch := func(id string) (string, error) {
-		var rank string
-		err := s.Pool.QueryRow(ctx,
-			`SELECT rank FROM issues WHERE workspace_id=$1 AND project_id=$2 AND status_id=$3 AND id=$4`,
-			workspaceID, projectID, statusID, id).Scan(&rank)
-		return rank, err
+// BoardPosition is a move within the board's destination column. BeforeID
+// is the card after the drop and AfterID is the card before it.
+type BoardPosition struct {
+	StatusIDs         []string
+	BeforeID, AfterID string
+}
+
+// boardPositionRank runs while the project row is locked, so board moves
+// and status changes use the same ordering as the final write.
+func boardPositionRank(ctx context.Context, tx pgx.Tx, actor string, issue *models.Issue, move BoardPosition) (string, error) {
+	fetch := func(id string) (string, string, error) {
+		var rank, key string
+		err := tx.QueryRow(ctx, `SELECT rank,key FROM issues WHERE project_id=$1 AND status_id=ANY($2) AND id=$3`, issue.ProjectID, move.StatusIDs, id).Scan(&rank, &key)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", "", fmt.Errorf("a neighboring card moved: %w", ErrIssueConcurrentUpdate)
+		}
+		return rank, key, err
 	}
-	var lo, hi string
+	var lo, hi, afterKey, beforeKey string
 	var err error
-	if afterID != "" {
-		if lo, err = fetch(afterID); err != nil {
-			return "", fmt.Errorf("rank-after issue %q not found in column", afterID)
+	if move.AfterID != "" {
+		if lo, afterKey, err = fetch(move.AfterID); err != nil {
+			return "", err
 		}
 	}
-	if beforeID != "" {
-		if hi, err = fetch(beforeID); err != nil {
-			return "", fmt.Errorf("rank-before issue %q not found in column", beforeID)
+	if move.BeforeID != "" {
+		if hi, beforeKey, err = fetch(move.BeforeID); err != nil {
+			return "", err
 		}
+	}
+	// Filtered boards can hide cards between the anchors. Use the nearest
+	// lower rank so another card in the project cannot already own the result.
+	if hi != "" {
+		if lo > hi || (lo == hi && afterKey >= beforeKey) {
+			return "", fmt.Errorf("the neighboring cards changed order: %w", ErrIssueConcurrentUpdate)
+		}
+		tied := lo == hi
+		err = tx.QueryRow(ctx, `SELECT COALESCE(max(rank COLLATE "C"),'') FROM issues
+			WHERE project_id=$1 AND id<>$2 AND rank COLLATE "C"<$3`, issue.ProjectID, issue.ID, hi).Scan(&lo)
+		if err == nil && tied {
+			return splitTiedBoardRanks(ctx, tx, actor, issue, lo, hi, beforeKey)
+		}
+	} else if lo != "" {
+		err = tx.QueryRow(ctx, `SELECT COALESCE(min(rank COLLATE "C"),'') FROM issues
+			WHERE project_id=$1 AND id<>$2 AND rank COLLATE "C">$3`, issue.ProjectID, issue.ID, lo).Scan(&hi)
+	} else {
+		err = tx.QueryRow(ctx, `SELECT COALESCE(max(rank COLLATE "C"),'') FROM issues WHERE project_id=$1 AND id<>$2`, issue.ProjectID, issue.ID).Scan(&lo)
+	}
+	if err != nil {
+		return "", err
 	}
 	rank, err := lexorank.Mid(lo, hi)
 	if err != nil {
 		return "", fmt.Errorf("rank: %w", err)
 	}
 	return rank, nil
+}
+
+// Existing issues may share the old default rank. Move only the part of
+// that tied group above the insertion point, keeping the key order that
+// readers saw and recording every affected rank for replicas.
+func splitTiedBoardRanks(ctx context.Context, tx pgx.Tx, actor string, issue *models.Issue, lo, hi, beforeKey string) (string, error) {
+	rows, err := tx.Query(ctx, `SELECT id FROM issues WHERE project_id=$1 AND rank=$2 AND id<>$3
+		AND key COLLATE "C"<$4 ORDER BY key COLLATE "C"`, issue.ProjectID, hi, issue.ID, beforeKey)
+	if err != nil {
+		return "", err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return "", err
+	}
+	placements := make([]string, len(ids)+1)
+	if err := lexorank.Fill(placements, lo, hi); err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE issues i SET rank=r.rank
+		FROM unnest($1::text[],$2::text[]) r(id,rank) WHERE i.id=r.id`, ids, placements[:len(ids)]); err != nil {
+		return "", err
+	}
+	for _, id := range ids {
+		if _, err := appendIssueRank(ctx, tx, actor, issue.WorkspaceID, id); err != nil {
+			return "", err
+		}
+	}
+	return placements[len(ids)], nil
 }
 
 // ---- boards ----
@@ -281,6 +355,26 @@ func (s *Store) BoardIssuesFiltered(ctx context.Context, boardID, userID string,
 	if err != nil {
 		return nil, err
 	}
+	return s.boardIssues(ctx, board, userID, selectedQuickFilters, assignee, nil)
+}
+
+// BoardIssuesForMove resolves just the card and its proposed neighbors using
+// the same board filter and issue visibility as the page.
+func (s *Store) BoardIssuesForMove(ctx context.Context, board *models.Board, userID string, ids []string) (map[string]*models.Issue, error) {
+	columns, err := s.boardIssues(ctx, board, userID, nil, "", ids)
+	if err != nil {
+		return nil, err
+	}
+	issues := make(map[string]*models.Issue, len(ids))
+	for _, column := range columns {
+		for _, issue := range column {
+			issues[issue.ID] = issue
+		}
+	}
+	return issues, nil
+}
+
+func (s *Store) boardIssues(ctx context.Context, board *models.Board, userID string, selectedQuickFilters []string, assignee string, ids []string) (map[string][]*models.Issue, error) {
 	query, err := boardFilterQuery(board, selectedQuickFilters, assignee)
 	if err != nil {
 		return nil, err
@@ -298,9 +392,14 @@ func (s *Store) BoardIssuesFiltered(ctx context.Context, boardID, userID string,
 	}
 	args := []any{board.ProjectID, userID}
 	args = append(args, compiled.Args...)
+	byID := ""
+	if ids != nil {
+		args = append(args, ids)
+		byID = fmt.Sprintf(" AND i.id=ANY($%d)", len(args))
+	}
 	rows, err := s.Pool.Query(ctx, searchSelect+" "+issueJoinTables()+`
-		WHERE i.project_id=$1 AND `+VisibleIssuePredicate("i", "$2")+` AND (`+compiled.Where+`)
-		ORDER BY i.rank, i.key`, args...)
+		WHERE i.project_id=$1 AND `+VisibleIssuePredicate("i", "$2")+` AND (`+compiled.Where+`)`+byID+`
+		ORDER BY i.rank COLLATE "C", i.key COLLATE "C"`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -847,7 +946,7 @@ func (s *Store) sprintByID(ctx context.Context, clause string, args ...any) (*mo
 func (s *Store) NextSprintRank(ctx context.Context, sprintID string) (string, error) {
 	var last string
 	err := s.Pool.QueryRow(ctx,
-		`SELECT rank FROM sprint_issues WHERE sprint_id=$1 ORDER BY rank DESC LIMIT 1`,
+		`SELECT rank FROM sprint_issues WHERE sprint_id=$1 ORDER BY rank COLLATE "C" DESC LIMIT 1`,
 		sprintID).Scan(&last)
 	if err != nil && err != pgx.ErrNoRows {
 		return "", err
@@ -938,7 +1037,7 @@ func (s *Store) BacklogIssues(ctx context.Context, boardID, userID string) ([]*m
 			SELECT 1 FROM sprint_issues si JOIN sprints s ON s.id=si.sprint_id
 			WHERE si.issue_id=i.id AND s.state IN ('future','active')
 		  )
-		ORDER BY i.rank, i.key`, board.ProjectID, userID)
+		ORDER BY i.rank COLLATE "C", i.key COLLATE "C"`, board.ProjectID, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -1525,7 +1624,7 @@ func (s *Store) MarkAllNotificationsRead(ctx context.Context, workspaceID, userI
 func (s *Store) IssuesBySprint(ctx context.Context, sprintID, userID string) ([]*models.Issue, error) {
 	rows, err := s.Pool.Query(ctx, issueJoin+`
 		JOIN sprint_issues si ON si.issue_id = i.id
-		WHERE si.sprint_id=$1 AND `+VisibleIssuePredicate("i", "$2")+` ORDER BY si.rank`, sprintID, userID)
+		WHERE si.sprint_id=$1 AND `+VisibleIssuePredicate("i", "$2")+` ORDER BY si.rank COLLATE "C"`, sprintID, userID)
 	if err != nil {
 		return nil, err
 	}

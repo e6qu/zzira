@@ -204,7 +204,7 @@ func (s *Store) PlanWork(ctx context.Context, workspaceID, userID string, plan P
 	args = append(args, userID)
 	rows, err := s.Pool.Query(ctx, searchSelect+" "+issueJoinTables()+`
 		WHERE i.workspace_id=$1 AND (`+strings.Join(clauses, " OR ")+`) AND `+VisibleIssuePredicate("i", fmt.Sprintf("$%d", len(args)))+`
-		ORDER BY i.rank, i.key`, args...)
+		ORDER BY i.rank COLLATE "C", i.key COLLATE "C"`, args...)
 	if err != nil {
 		return work, err
 	}
