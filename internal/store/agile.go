@@ -63,10 +63,7 @@ func (s *Store) SetIssueRank(ctx context.Context, actorID, workspaceID, issueID,
 	if _, err := lockIssueProject(ctx, tx, workspaceID, issueID); err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE issues SET rank=$3 WHERE id=$1 AND workspace_id=$2`, issueID, workspaceID, rank); err != nil {
-		return nil, err
-	}
-	action, err := appendIssueRank(ctx, tx, actorID, workspaceID, issueID)
+	action, err := updateIssueRank(ctx, tx, actorID, workspaceID, issueID, rank)
 	if err != nil {
 		return nil, err
 	}
@@ -80,6 +77,13 @@ func lockIssueProject(ctx context.Context, tx pgx.Tx, workspaceID, issueID strin
 	var projectID string
 	err := tx.QueryRow(ctx, `SELECT p.id FROM projects p JOIN issues i ON i.project_id=p.id WHERE i.workspace_id=$1 AND i.id=$2 FOR UPDATE OF p`, workspaceID, issueID).Scan(&projectID)
 	return projectID, err
+}
+
+func updateIssueRank(ctx context.Context, tx pgx.Tx, actorID, workspaceID, issueID, rank string) (*models.Action, error) {
+	if _, err := tx.Exec(ctx, `UPDATE issues SET rank=$3 WHERE id=$1 AND workspace_id=$2`, issueID, workspaceID, rank); err != nil {
+		return nil, err
+	}
+	return appendIssueRank(ctx, tx, actorID, workspaceID, issueID)
 }
 
 func appendIssueRank(ctx context.Context, tx pgx.Tx, actorID, workspaceID, issueID string) (*models.Action, error) {
@@ -105,19 +109,24 @@ func appendIssueRank(ctx context.Context, tx pgx.Tx, actorID, workspaceID, issue
 	return action, nil
 }
 
-// BoardPosition is a move within the board's destination column. BeforeID
-// is the card after the drop and AfterID is the card before it.
+// BoardPosition places a card in a board column, or in backlog when StatusIDs
+// is nil. BeforeID is the card after the drop and AfterID precedes the drop.
 type BoardPosition struct {
 	StatusIDs         []string
 	BeforeID, AfterID string
 }
 
-// boardPositionRank runs while the project row is locked, so board moves
-// and status changes use the same ordering as the final write.
-func boardPositionRank(ctx context.Context, tx pgx.Tx, actor string, issue *models.Issue, move BoardPosition) (string, error) {
+// issuePositionRank runs while the project row is locked, so rank and status
+// changes use the same ordering as the final write.
+func issuePositionRank(ctx context.Context, tx pgx.Tx, actor string, issue *models.Issue, move BoardPosition) (string, error) {
 	fetch := func(id string) (string, string, error) {
 		var rank, key string
-		err := tx.QueryRow(ctx, `SELECT rank,key FROM issues WHERE project_id=$1 AND status_id=ANY($2) AND id=$3`, issue.ProjectID, move.StatusIDs, id).Scan(&rank, &key)
+		err := tx.QueryRow(ctx, `SELECT i.rank,i.key FROM issues i WHERE i.project_id=$1 AND i.id=$3
+			AND `+VisibleIssuePredicate("i", "$4")+`
+			AND CASE WHEN $2::text[] IS NOT NULL THEN i.status_id=ANY($2) ELSE NOT EXISTS (
+				SELECT 1 FROM sprint_issues si JOIN sprints s ON s.id=si.sprint_id
+				WHERE si.issue_id=i.id AND s.state IN ('future','active')
+			) END`, issue.ProjectID, move.StatusIDs, id, actor).Scan(&rank, &key)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", "", fmt.Errorf("a neighboring card moved: %w", ErrIssueConcurrentUpdate)
 		}
@@ -958,67 +967,115 @@ func (s *Store) NextSprintRank(ctx context.Context, sprintID string) (string, er
 	return rank, nil
 }
 
-// SprintRankBetween computes an ordering key between two issues already in the
-// same sprint. The moving issue may be supplied as excludeID so dropping next
-// to itself remains well-defined.
-func (s *Store) SprintRankBetween(ctx context.Context, sprintID, beforeID, afterID, excludeID string) (string, error) {
-	fetch := func(id string) (string, error) {
-		if id == "" || id == excludeID {
-			return "", nil
+// sprintPositionRank runs with the project locked, so two requests cannot
+// both use the same gap or append position.
+func sprintPositionRank(ctx context.Context, tx pgx.Tx, actor, workspaceID, sprintID, issueID, beforeID, afterID string) (string, error) {
+	fetch := func(id string) (string, string, error) {
+		if id == "" || id == issueID {
+			return "", "", nil
 		}
-		var rank string
-		err := s.Pool.QueryRow(ctx,
-			`SELECT rank FROM sprint_issues WHERE sprint_id=$1 AND issue_id=$2`, sprintID, id).Scan(&rank)
+		var rank, key string
+		err := tx.QueryRow(ctx, `SELECT si.rank,i.key FROM sprint_issues si JOIN issues i ON i.id=si.issue_id
+			WHERE si.sprint_id=$1 AND si.issue_id=$2 AND `+VisibleIssuePredicate("i", "$3"), sprintID, id, actor).Scan(&rank, &key)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return "", fmt.Errorf("issue %q is not in the sprint", id)
+			return "", "", fmt.Errorf("a neighboring card is no longer in this sprint: %w", ErrIssueConcurrentUpdate)
 		}
-		return rank, err
+		return rank, key, err
 	}
-	lo, err := fetch(afterID)
+	lo, afterKey, err := fetch(afterID)
 	if err != nil {
 		return "", err
 	}
-	hi, err := fetch(beforeID)
+	hi, beforeKey, err := fetch(beforeID)
 	if err != nil {
 		return "", err
 	}
-	rank, err := lexorank.Mid(lo, hi)
-	if err != nil {
-		return "", fmt.Errorf("sprint rank: %w", err)
+	switch {
+	case hi != "":
+		if lo > hi || (lo == hi && afterKey >= beforeKey) {
+			return "", fmt.Errorf("the neighboring cards changed order: %w", ErrIssueConcurrentUpdate)
+		}
+		tied := lo == hi
+		err = tx.QueryRow(ctx, `SELECT COALESCE(max(rank COLLATE "C"),'') FROM sprint_issues
+			WHERE sprint_id=$1 AND issue_id<>$2 AND rank COLLATE "C"<$3`, sprintID, issueID, hi).Scan(&lo)
+		if err == nil && tied {
+			return splitTiedSprintRanks(ctx, tx, actor, workspaceID, sprintID, issueID, lo, hi, beforeKey)
+		}
+	case lo != "":
+		err = tx.QueryRow(ctx, `SELECT COALESCE(min(rank COLLATE "C"),'') FROM sprint_issues
+			WHERE sprint_id=$1 AND issue_id<>$2 AND rank COLLATE "C">$3`, sprintID, issueID, lo).Scan(&hi)
+	default:
+		err = tx.QueryRow(ctx, `SELECT COALESCE(max(rank COLLATE "C"),'') FROM sprint_issues
+			WHERE sprint_id=$1 AND issue_id<>$2`, sprintID, issueID).Scan(&lo)
 	}
-	return rank, nil
+	if err != nil {
+		return "", err
+	}
+	return lexorank.Mid(lo, hi)
 }
 
-// PlanningRankBetween computes the project-wide backlog ordering key. Board
-// columns still display this same rank within each status, while backlog
-// planning is allowed to compare issues across statuses.
-func (s *Store) PlanningRankBetween(ctx context.Context, workspaceID, projectID, beforeID, afterID, excludeID string) (string, error) {
-	fetch := func(id string) (string, error) {
-		if id == "" || id == excludeID {
-			return "", nil
-		}
-		var rank string
-		err := s.Pool.QueryRow(ctx,
-			`SELECT rank FROM issues WHERE workspace_id=$1 AND project_id=$2 AND id=$3`,
-			workspaceID, projectID, id).Scan(&rank)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return "", fmt.Errorf("issue %q is not in the project", id)
-		}
-		return rank, err
-	}
-	lo, err := fetch(afterID)
+func splitTiedSprintRanks(ctx context.Context, tx pgx.Tx, actor, workspaceID, sprintID, issueID, lo, hi, beforeKey string) (string, error) {
+	rows, err := tx.Query(ctx, `SELECT si.issue_id FROM sprint_issues si JOIN issues i ON i.id=si.issue_id
+		WHERE si.sprint_id=$1 AND si.rank=$2 AND si.issue_id<>$3 AND i.key COLLATE "C"<$4
+		ORDER BY i.key COLLATE "C"`, sprintID, hi, issueID, beforeKey)
 	if err != nil {
 		return "", err
 	}
-	hi, err := fetch(beforeID)
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return "", err
 	}
-	rank, err := lexorank.Mid(lo, hi)
-	if err != nil {
-		return "", fmt.Errorf("backlog rank: %w", err)
+	placements := make([]string, len(ids)+1)
+	if err := lexorank.Fill(placements, lo, hi); err != nil {
+		return "", err
 	}
-	return rank, nil
+	if _, err := tx.Exec(ctx, `UPDATE sprint_issues si SET rank=r.rank
+		FROM unnest($2::text[],$3::text[]) r(id,rank) WHERE si.sprint_id=$1 AND si.issue_id=r.id`, sprintID, ids, placements[:len(ids)]); err != nil {
+		return "", err
+	}
+	for i, id := range ids {
+		if _, err := appendSprintMembershipAction(ctx, tx, actor, workspaceID, sprintID, id, placements[i], false, false); err != nil {
+			return "", err
+		}
+	}
+	return placements[len(ids)], nil
+}
+
+// RankBacklogIssue removes open-sprint membership and writes the new project
+// rank in one transaction. Closed sprint membership remains historical.
+func (s *Store) RankBacklogIssue(ctx context.Context, actor, workspaceID string, issue *models.Issue, beforeID, afterID string) error {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	projectID, err := lockIssueProject(ctx, tx, workspaceID, issue.ID)
+	if err != nil {
+		return err
+	}
+	if projectID != issue.ProjectID {
+		return ErrIssueConcurrentUpdate
+	}
+	if err := lockPlanningIssue(ctx, tx, issue.ID); err != nil {
+		return err
+	}
+	if beforeID == issue.ID {
+		beforeID = ""
+	}
+	if afterID == issue.ID {
+		afterID = ""
+	}
+	if err := removeIssueFromPlanning(ctx, tx, actor, workspaceID, issue.ID); err != nil {
+		return err
+	}
+	rank, err := issuePositionRank(ctx, tx, actor, issue, BoardPosition{BeforeID: beforeID, AfterID: afterID})
+	if err != nil {
+		return err
+	}
+	if _, err := updateIssueRank(ctx, tx, actor, workspaceID, issue.ID, rank); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // BacklogIssues lists work not assigned to an active or future sprint. Closed
@@ -1079,14 +1136,27 @@ func appendSprintMembershipAction(ctx context.Context, tx pgx.Tx, actorID, works
 	return action, nil
 }
 
-// AddIssueToSprint places an issue at the supplied backlog rank.
+// AddIssueToSprint uses an explicit rank when restoring or seeding a sprint.
 func (s *Store) AddIssueToSprint(ctx context.Context, actorID, workspaceID, sprintID, issueID, rank string) (*models.Action, error) {
+	return s.addIssueToSprint(ctx, actorID, workspaceID, sprintID, issueID, rank, "", "")
+}
+
+// PositionIssueInSprint finds and saves the position in the same transaction.
+func (s *Store) PositionIssueInSprint(ctx context.Context, actorID, workspaceID, sprintID, issueID, beforeID, afterID string) (*models.Action, error) {
+	return s.addIssueToSprint(ctx, actorID, workspaceID, sprintID, issueID, "", beforeID, afterID)
+}
+
+func (s *Store) addIssueToSprint(ctx context.Context, actorID, workspaceID, sprintID, issueID, rank, beforeID, afterID string) (*models.Action, error) {
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('sprint-issue:' || $1, 0))`, issueID); err != nil {
+	projectID, err := lockIssueProject(ctx, tx, workspaceID, issueID)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockPlanningIssue(ctx, tx, issueID); err != nil {
 		return nil, err
 	}
 	var sprintState, sprintProjectID string
@@ -1094,20 +1164,13 @@ func (s *Store) AddIssueToSprint(ctx context.Context, actorID, workspaceID, spri
 		SELECT s.state, b.project_id FROM sprints s
 		JOIN boards b ON b.id=s.board_id
 		JOIN projects p ON p.id=b.project_id
-		WHERE s.id=$1 AND p.workspace_id=$2`, sprintID, workspaceID).Scan(&sprintState, &sprintProjectID); err != nil {
+		WHERE s.id=$1 AND p.workspace_id=$2 FOR SHARE OF s`, sprintID, workspaceID).Scan(&sprintState, &sprintProjectID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, fmt.Errorf("the sprint does not exist in workspace %q", workspaceID)
 		}
 		return nil, err
 	}
-	var issueProjectID string
-	if err := tx.QueryRow(ctx, `SELECT project_id FROM issues WHERE id=$1 AND workspace_id=$2`, issueID, workspaceID).Scan(&issueProjectID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, fmt.Errorf("the issue does not exist in workspace %q", workspaceID)
-		}
-		return nil, err
-	}
-	if sprintProjectID != issueProjectID {
+	if sprintProjectID != projectID {
 		return nil, fmt.Errorf("sprint and issue must belong to the same project in workspace %q", workspaceID)
 	}
 	if sprintState != "future" && sprintState != "active" {
@@ -1117,7 +1180,7 @@ func (s *Store) AddIssueToSprint(ctx context.Context, actorID, workspaceID, spri
 		SELECT si.sprint_id, si.rank
 		FROM sprint_issues si JOIN sprints s ON s.id=si.sprint_id
 		WHERE si.issue_id=$1 AND s.state IN ('future','active') AND si.sprint_id<>$2
-		FOR UPDATE OF si`, issueID, sprintID)
+		FOR UPDATE OF si FOR SHARE OF s`, issueID, sprintID)
 	if err != nil {
 		return nil, err
 	}
@@ -1136,6 +1199,12 @@ func (s *Store) AddIssueToSprint(ctx context.Context, actorID, workspaceID, spri
 		return nil, err
 	}
 	rows.Close()
+	if rank == "" {
+		rank, err = sprintPositionRank(ctx, tx, actorID, workspaceID, sprintID, issueID, beforeID, afterID)
+		if err != nil {
+			return nil, err
+		}
+	}
 	for _, membership := range previous {
 		if _, err := tx.Exec(ctx, `DELETE FROM sprint_issues WHERE sprint_id=$1 AND issue_id=$2`, membership.sprintID, issueID); err != nil {
 			return nil, err
@@ -1170,9 +1239,21 @@ func (s *Store) RemoveIssueFromPlanning(ctx context.Context, actorID, workspaceI
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('sprint-issue:' || $1, 0))`, issueID); err != nil {
+	if err := lockPlanningIssue(ctx, tx, issueID); err != nil {
 		return err
 	}
+	if err := removeIssueFromPlanning(ctx, tx, actorID, workspaceID, issueID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func lockPlanningIssue(ctx context.Context, tx pgx.Tx, issueID string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('sprint-issue:' || $1, 0))`, issueID)
+	return err
+}
+
+func removeIssueFromPlanning(ctx context.Context, tx pgx.Tx, actorID, workspaceID, issueID string) error {
 	rows, err := tx.Query(ctx, `
 		SELECT si.sprint_id, si.rank
 		FROM sprint_issues si
@@ -1180,7 +1261,7 @@ func (s *Store) RemoveIssueFromPlanning(ctx context.Context, actorID, workspaceI
 		JOIN boards b ON b.id=s.board_id
 		JOIN projects p ON p.id=b.project_id
 		WHERE si.issue_id=$1 AND p.workspace_id=$2 AND s.state IN ('future','active')
-		FOR UPDATE OF si`, issueID, workspaceID)
+		FOR UPDATE OF si FOR SHARE OF s`, issueID, workspaceID)
 	if err != nil {
 		return err
 	}
@@ -1207,7 +1288,7 @@ func (s *Store) RemoveIssueFromPlanning(ctx context.Context, actorID, workspaceI
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 // markIssueRendered advances a work item's sequence when something the work
@@ -1624,7 +1705,7 @@ func (s *Store) MarkAllNotificationsRead(ctx context.Context, workspaceID, userI
 func (s *Store) IssuesBySprint(ctx context.Context, sprintID, userID string) ([]*models.Issue, error) {
 	rows, err := s.Pool.Query(ctx, issueJoin+`
 		JOIN sprint_issues si ON si.issue_id = i.id
-		WHERE si.sprint_id=$1 AND `+VisibleIssuePredicate("i", "$2")+` ORDER BY si.rank COLLATE "C"`, sprintID, userID)
+		WHERE si.sprint_id=$1 AND `+VisibleIssuePredicate("i", "$2")+` ORDER BY si.rank COLLATE "C", i.key COLLATE "C"`, sprintID, userID)
 	if err != nil {
 		return nil, err
 	}

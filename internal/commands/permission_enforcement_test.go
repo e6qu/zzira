@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -200,6 +201,38 @@ func TestWorkItemCommandsCheckProjectPermissions(t *testing.T) {
 	sprint, err := svc.CreateSprint(ctx, actor, "ws_default", board.ID, "Gate sprint", "")
 	allowed(err)
 	allowed(svc.PlanIssue(ctx, actor, "ws_default", board.ID, issue.ID, sprint.ID, "", ""))
+	if err := svc.PlanIssue(ctx, actor, "ws_default", board.ID, issue.ID, "", "missing", ""); !errors.Is(err, store.ErrIssueConcurrentUpdate) {
+		t.Fatalf("moving to backlog with a missing neighbor = %v", err)
+	}
+	var stillInSprint bool
+	allowed(st.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sprint_issues WHERE sprint_id=$1 AND issue_id=$2)`, sprint.ID, issue.ID).Scan(&stillInSprint))
+	if !stillInSprint {
+		t.Fatal("the rejected move removed the issue from its sprint")
+	}
+	_, err = st.Pool.Exec(ctx, `UPDATE issues SET rank='u' WHERE id=ANY($1)`, []string{other.ID, last.ID})
+	allowed(err)
+	allowed(svc.PlanIssue(ctx, actor, "ws_default", board.ID, issue.ID, "", last.ID, other.ID))
+	backlog, err := st.BacklogIssues(ctx, board.ID, actor)
+	allowed(err)
+	lastIndex := -1
+	for index, card := range backlog {
+		if card.ID == last.ID {
+			lastIndex = index
+		}
+	}
+	if lastIndex < 2 || backlog[lastIndex-1].ID != issue.ID || backlog[lastIndex-2].ID != other.ID {
+		t.Fatal("the backlog move did not retain the neighboring cards' order")
+	}
+	allowed(svc.PlanIssue(ctx, actor, "ws_default", board.ID, other.ID, sprint.ID, "", ""))
+	allowed(svc.PlanIssue(ctx, actor, "ws_default", board.ID, last.ID, sprint.ID, "", ""))
+	_, err = st.Pool.Exec(ctx, `UPDATE sprint_issues SET rank='u' WHERE sprint_id=$1`, sprint.ID)
+	allowed(err)
+	allowed(svc.PlanIssue(ctx, actor, "ws_default", board.ID, issue.ID, sprint.ID, last.ID, other.ID))
+	var sprintOrder []string
+	allowed(st.Pool.QueryRow(ctx, `SELECT array_agg(issue_id ORDER BY rank COLLATE "C") FROM sprint_issues WHERE sprint_id=$1`, sprint.ID).Scan(&sprintOrder))
+	if !slices.Equal(sprintOrder, []string{other.ID, issue.ID, last.ID}) {
+		t.Fatalf("sprint order after inserting between tied cards = %v", sprintOrder)
+	}
 
 	// Modify reporter guards reporting work for someone else.
 	reporter := create

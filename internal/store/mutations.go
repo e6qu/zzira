@@ -408,7 +408,7 @@ func (s *Store) UpdateIssue(ctx context.Context, actorID, workspaceID, issueID s
 
 	rankOnly := false
 	if up.BoardPosition != nil {
-		rank, err := boardPositionRank(ctx, tx, actorID, current, *up.BoardPosition)
+		rank, err := issuePositionRank(ctx, tx, actorID, current, *up.BoardPosition)
 		if err != nil {
 			return nil, nil, err
 		}
