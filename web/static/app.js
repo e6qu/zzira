@@ -1432,16 +1432,18 @@
     requestedBoardSequence = Math.max(requestedBoardSequence, sequence);
     const board = document.getElementById('board');
     if (boardRefreshPending || requestedBoardSequence <= boardSequence || !navigator.onLine ||
-        !board || board.contains(document.activeElement) || board.querySelector('.is-grabbed, .sortable-chosen')) return;
+        !board || board.dataset.movePending || board.contains(document.activeElement) || board.querySelector('.is-grabbed, .sortable-chosen')) return;
     boardRefreshPending = true;
     const requested = requestedBoardSequence;
     try {
       const response = await fetch(`/board/${encodeURIComponent(boardID)}/fragment${window.location.search}`, { redirect: 'error' });
       if (!response.ok) return;
       const html = await response.text();
-      if (board.isConnected && !board.contains(document.activeElement) && !board.querySelector('.is-grabbed, .sortable-chosen')) {
+      if (board.isConnected && !board.dataset.movePending && !board.contains(document.activeElement) && !board.querySelector('.is-grabbed, .sortable-chosen')) {
         board.outerHTML = html;
         initBoard(document);
+        const filter = document.querySelector('[data-board-filter]');
+        if (filter?.value) filter.dispatchEvent(new Event('input'));
         boardSequence = requested;
       }
     } catch (_) {
@@ -2060,106 +2062,136 @@
     const boardID = document.body.getAttribute('data-board') || '';
     let grabbedCard = null;
 
-    function columnName(column) {
-      const statusID = column.getAttribute('data-status');
-      const name = Array.from(board.querySelectorAll('.board-column-head[data-status]'))
-        .find((header) => header.getAttribute('data-status') === statusID)
-        ?.querySelector('.lozenge-column');
-      return name ? name.textContent.trim() : 'column';
-    }
+    const headers = new Map(Array.from(board.querySelectorAll('.board-column-head[data-status]'),
+      header => [header.dataset.status, header]));
+    const visibleCards = (column, exclude) => Array.from(column.children)
+      .filter(card => card.matches('.board-card:not([hidden])') && card !== exclude);
 
-    function updateColumnCounts() {
-      board.querySelectorAll('.board-column-head[data-status]').forEach((header) => {
-        const statusID = header.getAttribute('data-status');
-        let visible = 0;
-        board.querySelectorAll('.board-column[data-status]').forEach((column) => {
-          if (column.getAttribute('data-status') === statusID) {
-            visible += column.querySelectorAll('[data-column] > .board-card:not([hidden])').length;
-          }
-        });
-        const count = header.querySelector('.column-count');
-        if (count) count.textContent = String(visible);
+    function updateColumnCounts(from, to) {
+      const counts = new Map();
+      board.querySelectorAll('.board-column[data-status]').forEach((column) => {
+        const status = column.dataset.status;
+        const visible = visibleCards(column.querySelector('[data-column]')).length;
+        counts.set(status, (counts.get(status) || 0) + visible);
       });
+      for (const [status, header] of headers) {
+        header.querySelector('.column-count').textContent = String(counts.get(status) || 0);
+        const change = Number(status === to) - Number(status === from);
+        const total = Math.max(0, Number(header.dataset.total) + change);
+        header.dataset.total = String(total);
+        const totalLabel = header.querySelector('.column-total');
+        if (totalLabel) totalLabel.textContent = 'of ' + total;
+        const limitLabel = header.querySelector('.column-limit');
+        if (limitLabel) {
+          const limit = Number(header.dataset.limit);
+          const over = total > limit;
+          header.classList.toggle('is-over-limit', over);
+          if (over) header.setAttribute('aria-describedby', limitLabel.id);
+          else header.removeAttribute('aria-describedby');
+          limitLabel.querySelector('[aria-hidden]').textContent = total + ' / ' + limit;
+          limitLabel.querySelector('.sr-only').textContent = total + ' of ' + limit + ' work item limit' + (over ? '; limit exceeded' : '');
+        }
+      }
     }
 
-    function rankCard(card, column, index) {
-      const target = column.querySelector('[data-column]');
-      const cards = Array.from(target.children).filter((item) => item !== card);
-      const before = cards[index] || null;
-      const after = index > 0 ? cards[index - 1] : null;
-      target.insertBefore(card, before);
-      const issue = card.getAttribute('data-issue') || '';
-      const status = column.getAttribute('data-status') || '';
-      sendOrQueue('POST', '/board/' + boardID + '/rank', new URLSearchParams({
-        issue, status,
-        before: before ? before.getAttribute('data-issue') || '' : '',
-        after: after ? after.getAttribute('data-issue') || '' : '',
-      }).toString(), 'rank');
-      updateColumnCounts();
-      announce('Moved ' + (card.getAttribute('data-key') || 'issue') + ' to ' + columnName(column), 2500);
+    async function persistMove(card, originalColumn, originalIndex, refocus) {
+      const parent = card.parentElement;
+      const column = parent.closest('.board-column');
+      const status = column.dataset.status;
+      const originalStatus = originalColumn.closest('.board-column').dataset.status;
+      const cards = visibleCards(parent);
+      const index = cards.indexOf(card);
+      const before = cards[index + 1]?.dataset.issue || '';
+      const after = cards[index - 1]?.dataset.issue || '';
+      const key = card.dataset.key || 'issue';
+      const name = headers.get(status)?.querySelector('.lozenge-column').textContent.trim() || 'column';
+      board.dataset.movePending = 'true';
+      updateColumnCounts(originalStatus, status);
+      const handle = card.querySelector('[data-card-drag]');
+      if (refocus) handle?.focus();
+
+      let saved;
+      try {
+        saved = await sendBoardMove('/board/' + boardID + '/rank', new URLSearchParams({
+          issue: card.dataset.issue, status, before, after,
+        }).toString());
+      } catch (error) {
+        const focused = card.contains(document.activeElement);
+        const originalCards = Array.from(originalColumn.children).filter(item => item !== card);
+        originalColumn.insertBefore(card, originalCards[originalIndex] || null);
+        updateColumnCounts(status, originalStatus);
+        if (focused) handle?.focus();
+        announce('Could not move ' + key + '. ' + error.message, 5000);
+      } finally {
+        delete board.dataset.movePending;
+      }
+      if (saved) {
+        announce('Moved ' + key + ' to ' + name, 2500);
+        const preview = document.querySelector('#board-preview [data-preview-key]');
+        const trigger = card.querySelector('[data-issue-preview]');
+        if (!staticDemo && trigger && preview?.dataset.previewKey === key && !preview.contains(document.activeElement)) {
+          loadIssuePreview(trigger);
+        }
+      }
+    }
+
+    function moveCardInDirection(card, direction) {
+      if (board.dataset.movePending) return;
+      const source = card.parentElement;
+      const sourceColumn = source.closest('.board-column');
+      const originalIndex = Array.from(source.children).indexOf(card);
+      let target = source;
+      let index = visibleCards(source).indexOf(card);
+      if (direction === 'up' || direction === 'down') {
+        index += direction === 'up' ? -1 : 1;
+        if (index < 0 || index >= visibleCards(source).length) return;
+      } else {
+        const columns = Array.from(sourceColumn.closest('[data-board-row]').querySelectorAll('.board-column[data-status]:not([data-status=""])'));
+        const targetColumn = columns[columns.indexOf(sourceColumn) + (direction === 'left' ? -1 : 1)];
+        if (!targetColumn) return;
+        target = targetColumn.querySelector('[data-column]');
+        index = visibleCards(target).length;
+      }
+      target.insertBefore(card, visibleCards(target, card)[index] || null);
+      persistMove(card, source, originalIndex, true);
+    }
+
+    function exitMoveMode() {
+      if (!grabbedCard) return;
+      grabbedCard.classList.remove('is-grabbed');
+      grabbedCard.querySelector('[data-card-drag]').setAttribute('aria-pressed', 'false');
+      grabbedCard = null;
     }
 
     function bindBoardCard(card) {
       const handle = card.querySelector('[data-card-drag]');
       if (!handle) return;
       handle.addEventListener('click', () => {
-        if (grabbedCard && grabbedCard !== card) {
-          grabbedCard.classList.remove('is-grabbed');
-          const previousHandle = grabbedCard.querySelector('[data-card-drag]');
-          if (previousHandle) previousHandle.setAttribute('aria-pressed', 'false');
-        }
-        grabbedCard = grabbedCard === card ? null : card;
-        card.classList.toggle('is-grabbed', Boolean(grabbedCard));
-        handle.setAttribute('aria-pressed', String(Boolean(grabbedCard)));
-        announce(grabbedCard ? 'Picked up ' + (card.getAttribute('data-key') || 'issue') + '. Use arrow keys to move it; press the move button again to drop.' : 'Dropped issue.', 2500);
+        const wasGrabbed = grabbedCard === card;
+        exitMoveMode();
+        if (wasGrabbed) return;
+        grabbedCard = card;
+        card.classList.add('is-grabbed');
+        handle.setAttribute('aria-pressed', 'true');
+        announce('Use the arrow keys to move ' + (card.dataset.key || 'this issue') + '. Press Escape or the move button to exit.', 3000);
       });
+      const directions = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
       handle.addEventListener('keydown', (event) => {
-        if (!grabbedCard || grabbedCard !== card || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+        if (grabbedCard !== card) return;
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          exitMoveMode();
+          return;
+        }
+        const direction = directions[event.key];
+        if (!direction) return;
         event.preventDefault();
-        const source = card.closest('.board-column');
-        const columns = Array.from(source.closest('[data-board-row]').querySelectorAll('.board-column'));
-        let targetColumn = source;
-        let targetIndex = Array.from(source.querySelector('[data-column]').children).indexOf(card);
-        if (event.key === 'ArrowUp') {
-          if (targetIndex === 0) return;
-          targetIndex -= 1;
-        }
-        if (event.key === 'ArrowDown') {
-          if (targetIndex === source.querySelector('[data-column]').children.length - 1) return;
-          targetIndex += 1;
-        }
-        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-          const direction = event.key === 'ArrowLeft' ? -1 : 1;
-          const sourceIndex = columns.indexOf(source);
-          targetColumn = columns[sourceIndex + direction];
-          if (!targetColumn) return;
-          targetIndex = targetColumn.querySelector('[data-column]').children.length;
-        }
-        rankCard(card, targetColumn, targetIndex);
+        moveCardInDirection(card, direction);
       });
 
       card.querySelectorAll('[data-card-move]').forEach((button) => {
         button.addEventListener('click', () => {
-          const direction = button.getAttribute('data-card-move');
-          const source = card.closest('.board-column');
-          const columns = Array.from(source.closest('[data-board-row]').querySelectorAll('.board-column'));
-          const sourceCards = Array.from(source.querySelector('[data-column]').children);
-          const sourceIndex = sourceCards.indexOf(card);
-          let targetColumn = source;
-          let targetIndex = sourceIndex;
-          if (direction === 'up') {
-            if (sourceIndex === 0) return;
-            targetIndex -= 1;
-          } else if (direction === 'down') {
-            if (sourceIndex === sourceCards.length - 1) return;
-            targetIndex += 1;
-          } else {
-            const offset = direction === 'left' ? -1 : 1;
-            targetColumn = columns[columns.indexOf(source) + offset];
-            if (!targetColumn) return;
-            targetIndex = targetColumn.querySelector('[data-column]').children.length;
-          }
-          rankCard(card, targetColumn, targetIndex);
+          moveCardInDirection(card, button.dataset.cardMove);
           const details = button.closest('details');
           if (details) details.open = false;
           handle.focus();
@@ -2170,25 +2202,17 @@
     board.querySelectorAll('.board-card').forEach(bindBoardCard);
     board.addEventListener('zzira:card-added', event => bindBoardCard(event.detail));
 
-    board.querySelectorAll('[data-column]').forEach((col) => {
+    board.querySelectorAll('.board-column[data-status]:not([data-status=""]) [data-column]').forEach((col) => {
       const row = col.closest('[data-board-row]');
       new Sortable(col, {
         group: 'board-' + (row ? row.getAttribute('data-lane') : 'all'),
+        draggable: '.board-card:not([hidden])',
         handle: '[data-card-drag]',
         animation: 150,
-        onEnd: (evt) => {
-          const card = evt.item;
-          const issue = card.getAttribute('data-issue');
-          const status = card.closest('[data-column]').closest('.board-column')
-            .getAttribute('data-status');
-          const cards = Array.from(card.parentElement.children);
-          const idx = cards.indexOf(card);
-          const after = idx > 0 ? cards[idx - 1].getAttribute('data-issue') : '';
-          const before = idx < cards.length - 1 ? cards[idx + 1].getAttribute('data-issue') : '';
-          const body = new URLSearchParams({ issue, status, before, after }).toString();
-          sendOrQueue('POST', '/board/' + boardID + '/rank', body, 'rank');
-          updateColumnCounts();
-          announce('Moved ' + (card.getAttribute('data-key') || 'issue') + ' to ' + columnName(card.closest('.board-column')), 2500);
+        onMove: () => !board.dataset.movePending,
+        onEnd: (event) => {
+          if (event.from === event.to && event.oldIndex === event.newIndex) return;
+          persistMove(event.item, event.from, event.oldIndex, false);
         },
       });
     });
@@ -2197,27 +2221,33 @@
   document.addEventListener('DOMContentLoaded', () => initBoard(document));
   document.body.addEventListener('htmx:afterSettle', () => initBoard(document));
 
-  function sendOrQueue(method, path, body, kind) {
-    if (staticDemo || (!offlineMode && navigator.onLine)) {
-      fetch(path, {
-        method,
+  async function sendBoardMove(path, body) {
+    const queue = (message) => {
+      if (!worker) throw new Error('Try again when the connection is available.');
+      postWorker({ type: 'enqueue', method: 'POST', path, body, kind: 'rank' });
+      announce(message, 4000);
+      return false;
+    };
+    if (!staticDemo && (offlineMode || !navigator.onLine)) return queue('Offline. Move queued.');
+    let response;
+    try {
+      response = await fetch(path, {
+        method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body,
-      }).then((res) => {
-        if (res.ok) return;
-        if ([408, 425, 429].includes(res.status) || res.status >= 500) {
-          postWorker({ type: 'enqueue', method, path, body, kind });
-          announce('server unavailable — command queued', 4000);
-          return;
-        }
-        announce('command failed: ' + res.status, 4000);
-      }).catch(() => {
-        postWorker({ type: 'enqueue', method, path, body, kind });
-        announce('offline \u2014 queued', 3000);
+        signal: AbortSignal.timeout(15000),
       });
-      return;
+    } catch {
+      return queue('Connection unavailable. Move queued.');
     }
-    postWorker({ type: 'enqueue', method, path, body, kind });
+    if (response.redirected) throw new Error('Sign in again to move cards.');
+    if (response.ok) return true;
+    if ([408, 425, 429].includes(response.status) || response.status >= 500) {
+      return queue('Server unavailable. Move queued.');
+    }
+    const reason = response.headers.get('Content-Type')?.startsWith('text/plain')
+      ? (await response.text().catch(() => '')).trim().slice(0, 300) : '';
+    throw new Error(reason || 'The board rejected the move.');
   }
 
   // ---- Service worker for offline page shells ----

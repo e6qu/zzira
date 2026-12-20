@@ -97,7 +97,7 @@ try {
   const boardPreview = frame.locator('#board-preview [data-preview-key]');
   await expect(boardPreview).toHaveAttribute('data-preview-key', createdKey);
   await createdCard.getByLabel(`Move ${createdKey} without dragging`).click();
-  await createdCard.getByRole('button', { name: 'Move to next status' }).click();
+  await createdCard.getByRole('button', { name: 'Move to next column' }).click();
   await expect(frame.locator('.board-column[data-status="st_inprogress"]').locator(createdCard)).toHaveCount(1);
   await expect(boardPreview).toContainText('In Progress');
   const moveHandle = createdCard.locator('[data-card-drag]');

@@ -33,6 +33,12 @@ func TestMidBasic(t *testing.T) {
 		{"az", "b"},
 		{"y", "z"},
 		{"aaz", "ab"},
+		{"aZ", "bA"},
+		{"a", "aB"},
+		{"a", "aAA"},
+		{"", "00"},
+		{"u", "uA"},
+		{"u000001", "u000002"},
 	}
 	for _, c := range cases {
 		mustMid(t, c[0], c[1])
@@ -66,12 +72,25 @@ func TestManyInsertionsStaySorted(t *testing.T) {
 	}
 }
 
+func TestManyAppendsKeepRanksShort(t *testing.T) {
+	rank := "u"
+	for i := 0; i < 10_000; i++ {
+		rank = mustMid(t, rank, "")
+	}
+	if len(rank) > 10 {
+		t.Fatalf("rank grew to %d bytes after 10,000 appends", len(rank))
+	}
+}
+
 func TestMidErrors(t *testing.T) {
 	if _, err := Mid("z", "a"); err == nil {
 		t.Fatal("a>=b must error")
 	}
 	if _, err := Mid("u", "u"); err == nil {
 		t.Fatal("a==b must error")
+	}
+	if _, err := Mid("u", "u0"); err == nil {
+		t.Fatal("there is no rank between a word and its shortest extension")
 	}
 }
 

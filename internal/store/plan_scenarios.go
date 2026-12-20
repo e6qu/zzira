@@ -296,7 +296,7 @@ func (s *Store) PlanChanges(ctx context.Context, workspaceID string, planID, sce
 		FROM plan_scenario_changes c JOIN plan_scenarios sc ON sc.id=c.scenario_id JOIN plans p ON p.id=sc.plan_id
 		JOIN issues i ON i.id=c.issue_id LEFT JOIN users u ON u.id=c.changed_by
 		WHERE p.workspace_id=$1 AND p.id=$2 AND sc.id=$3
-		ORDER BY i.rank, i.key, array_position(ARRAY['summary','startDate','endDate','team','sprint','estimate'], c.field)`, workspaceID, planID, scenarioID)
+		ORDER BY i.rank COLLATE "C", i.key COLLATE "C", array_position(ARRAY['summary','startDate','endDate','team','sprint','estimate'], c.field)`, workspaceID, planID, scenarioID)
 	if err != nil {
 		return nil, err
 	}

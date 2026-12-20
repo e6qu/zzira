@@ -588,6 +588,9 @@ func (s *Service) transitionIssueWithUpdate(ctx context.Context, actorID, worksp
 	if err != nil {
 		return nil, nil, fmt.Errorf("issue %q not found", issueIDOrKey)
 	}
+	if update.ExpectedUpdatedSeq != nil && *update.ExpectedUpdatedSeq != issue.UpdatedSeq {
+		return nil, nil, store.ErrIssueConcurrentUpdate
+	}
 	if !customer {
 		if err := s.requirePermission(ctx, workspaceID, actorID, issue.ProjectID, issue.ID, "TRANSITION_ISSUES"); err != nil {
 			return nil, nil, err

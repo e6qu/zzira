@@ -100,6 +100,7 @@ type IssueUpdate struct {
 	AssigneeID          *string         // "" = unassign, nil = unchanged
 	ParentID            *string         // "" = clear, nil = unchanged
 	StatusID            *string         // transitions only; "" invalid
+	BoardPosition       *BoardPosition  // board commands only; nil leaves rank unchanged
 	ResolutionID        *string         // "" = clear, nil = leave to the status
 	SecurityLevelID     *string         // "" = public, nil = unchanged
 	Labels              *[]string       // empty = clear, nil = unchanged
@@ -155,8 +156,8 @@ func (s *Store) UpdateIssue(ctx context.Context, actorID, workspaceID, issueID s
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var projectID string
-	if err := tx.QueryRow(ctx, `SELECT p.id FROM projects p JOIN issues i ON i.project_id=p.id WHERE i.workspace_id=$1 AND i.id=$2 FOR UPDATE OF p`, workspaceID, issueID).Scan(&projectID); err != nil {
+	projectID, err := lockIssueProject(ctx, tx, workspaceID, issueID)
+	if err != nil {
 		return nil, nil, err
 	}
 	current, err := scanIssue(tx.QueryRow(ctx, issueJoin+`WHERE i.workspace_id=$1 AND i.id=$2 FOR UPDATE OF i`, workspaceID, issueID))
@@ -405,6 +406,17 @@ func (s *Store) UpdateIssue(ctx context.Context, actorID, workspaceID, issueID s
 	estimate("timeoriginalestimate", "original_estimate_seconds", up.OriginalEstimate, current.OriginalEstimateSeconds)
 	estimate("timeestimate", "remaining_estimate_seconds", up.RemainingEstimate, current.RemainingEstimateSeconds)
 
+	rankOnly := false
+	if up.BoardPosition != nil {
+		rank, err := issuePositionRank(ctx, tx, actorID, current, *up.BoardPosition)
+		if err != nil {
+			return nil, nil, err
+		}
+		if rank != current.Rank {
+			rankOnly = len(sets) == 0
+			sets = append(sets, "rank = "+arg(rank))
+		}
+	}
 	if len(sets) == 0 && len(up.TriggeredWebhookIDs) == 0 && len(up.TriggeredAgents) == 0 {
 		return current, nil, nil // nothing to do: no action
 	}
@@ -413,7 +425,9 @@ func (s *Store) UpdateIssue(ctx context.Context, actorID, workspaceID, issueID s
 	if err != nil {
 		return nil, nil, err
 	}
-	sets = append(sets, "updated_seq = "+arg(seq), "updated_at = now()")
+	if !rankOnly {
+		sets = append(sets, "updated_seq = "+arg(seq), "updated_at = now()")
+	}
 	whereID := arg(issueID)
 	whereWS := arg(workspaceID)
 	if _, err := tx.Exec(ctx, `UPDATE issues SET `+joinSets(sets)+` WHERE id=`+whereID+` AND workspace_id=`+whereWS,

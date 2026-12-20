@@ -105,7 +105,7 @@ func (s *Store) ProjectTimeline(ctx context.Context, workspaceID, userID, projec
 func (s *Store) EpicChildren(ctx context.Context, workspaceID, userID string, epicIDs []string) ([]*models.Issue, error) {
 	rows, err := s.Pool.Query(ctx, searchSelect+" "+searchJoin+`
 		WHERE i.workspace_id=$1 AND i.parent_id=ANY($2) AND NOT it.subtask AND `+VisibleIssuePredicate("i", "$3")+`
-		ORDER BY i.rank, i.key`, workspaceID, epicIDs, userID)
+		ORDER BY i.rank COLLATE "C", i.key COLLATE "C"`, workspaceID, epicIDs, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +135,7 @@ func (s *Store) WorkBeneath(ctx context.Context, workspaceID, userID string, par
 		)
 		`+searchSelect+" "+searchJoin+`
 		WHERE i.workspace_id=$1 AND i.id IN (SELECT id FROM beneath) AND NOT it.subtask AND `+VisibleIssuePredicate("i", "$3")+`
-		ORDER BY i.rank, i.key`, workspaceID, parentIDs, userID)
+		ORDER BY i.rank COLLATE "C", i.key COLLATE "C"`, workspaceID, parentIDs, userID)
 	if err != nil {
 		return nil, err
 	}

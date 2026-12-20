@@ -137,11 +137,7 @@ func (s *Service) MoveIssueToSprint(ctx context.Context, actorID, workspaceID, i
 	if sprintID == "" {
 		return s.Store.RemoveIssueFromPlanning(ctx, actorID, workspaceID, issue.ID)
 	}
-	rank, err := s.Store.NextSprintRank(ctx, sprintID)
-	if err != nil {
-		return err
-	}
-	_, err = s.Store.AddIssueToSprint(ctx, actorID, workspaceID, sprintID, issue.ID, rank)
+	_, err = s.Store.PositionIssueInSprint(ctx, actorID, workspaceID, sprintID, issue.ID, "", "")
 	return err
 }
 
@@ -187,37 +183,11 @@ func (s *Service) PlanIssue(ctx context.Context, actorID, workspaceID, boardID, 
 		if err != nil || sprint.BoardID != board.ID || sprint.State == "closed" {
 			return fmt.Errorf("choose an active or future sprint")
 		}
-		var rank string
-		if beforeID == "" && afterID == "" {
-			rank, err = s.Store.NextSprintRank(ctx, sprintID)
-		} else {
-			rank, err = s.Store.SprintRankBetween(ctx, sprintID, beforeID, afterID, issue.ID)
-		}
-		if err != nil {
-			return err
-		}
-		_, err = s.Store.AddIssueToSprint(ctx, actorID, workspaceID, sprintID, issue.ID, rank)
+		_, err = s.Store.PositionIssueInSprint(ctx, actorID, workspaceID, sprintID, issue.ID, beforeID, afterID)
 		return err
 	}
 
-	if beforeID == "" && afterID == "" {
-		backlog, err := s.Store.BacklogIssues(ctx, boardID, actorID)
-		if err != nil {
-			return err
-		}
-		if len(backlog) > 0 && backlog[len(backlog)-1].ID != issue.ID {
-			afterID = backlog[len(backlog)-1].ID
-		}
-	}
-	rank, err := s.Store.PlanningRankBetween(ctx, workspaceID, board.ProjectID, beforeID, afterID, issue.ID)
-	if err != nil {
-		return err
-	}
-	if err := s.Store.RemoveIssueFromPlanning(ctx, actorID, workspaceID, issue.ID); err != nil {
-		return err
-	}
-	_, err = s.Store.SetIssueRank(ctx, actorID, workspaceID, issue.ID, rank)
-	return err
+	return s.Store.RankBacklogIssue(ctx, actorID, workspaceID, issue, beforeID, afterID)
 }
 
 // UpdateEpicDetails changes an epic's name, color or done flag, which are

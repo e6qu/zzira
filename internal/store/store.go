@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/e6qu/zzira/internal/jql"
+	"github.com/e6qu/zzira/internal/lexorank"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -966,6 +967,14 @@ func (s *Store) CreateEstimatedIssueForReporter(ctx context.Context, actorID, re
 	}
 	issueID := NewID("iss")
 	issueKey := fmt.Sprintf("%s-%d", projectKey, issueNum)
+	var lastRank string
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(max(rank COLLATE "C"),'') FROM issues WHERE project_id=$1`, projectID).Scan(&lastRank); err != nil {
+		return nil, nil, err
+	}
+	rank, err := lexorank.Mid(lastRank, "")
+	if err != nil {
+		return nil, nil, err
+	}
 
 	reporter := reporterID
 	if reporter == "" && !estimates.ClearReporter {
@@ -1009,11 +1018,11 @@ func (s *Store) CreateEstimatedIssueForReporter(ctx context.Context, actorID, re
 	_, err = tx.Exec(ctx, `
 		INSERT INTO issues (id, workspace_id, project_id, key, summary, description, fields, labels,
 		                    status_id, issuetype_id, priority_id, assignee_id, reporter_id, security_level_id, parent_id, updated_seq,
-		                    original_estimate_seconds, remaining_estimate_seconds, due_date, classification_level)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,0,$16,$17,$18::date,
+		                    original_estimate_seconds, remaining_estimate_seconds, due_date, rank, classification_level)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,0,$16,$17,$18::date,$19,
 		        (SELECT default_classification_level FROM projects WHERE id=$3))`,
 		issueID, wsID, projectID, issueKey, summary, description, fieldsJSON, labels, statusID, issueTypeID, nilIfEmpty(priorityID), nilIfEmpty(assigneeID), nilIfEmpty(reporter), nilIfEmpty(securityLevelID), nilIfEmpty(parentID),
-		estimates.Original, estimates.Remaining, nilIfEmpty(estimates.DueDate))
+		estimates.Original, estimates.Remaining, nilIfEmpty(estimates.DueDate), rank)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -24,7 +24,7 @@
 <link rel="stylesheet" href="/static/css/tokens.css?v=4">
 <link rel="stylesheet" href="/static/css/workspace.css?v=74">
 <script src="/static/htmx/htmx.min.js?v=2.0.11" defer></script>
-<script src="/static/app.js?v=100" defer></script>
+<script src="/static/app.js?v=101" defer></script>
 {{end}}
 
 {{define "avatar"}}
@@ -687,7 +687,7 @@
   <div class="board-card-footer">
     <span><button type="button" class="board-card-drag" data-card-drag aria-label="Pick up {{.Issue.Key}} to move" aria-describedby="board-keyboard-help" aria-pressed="false"><span aria-hidden="true">↕</span></button><span class="issue-type-mini" role="img" aria-label="{{.Issue.IssueType.Name}}">✓</span><a href="/browse/{{.Issue.Key}}">{{.Issue.Key}}</a></span>
     <span class="board-card-people">
-      <details class="board-card-move"><summary aria-label="Move {{.Issue.Key}} without dragging">•••</summary><div><button type="button" data-card-move="up">Move up</button><button type="button" data-card-move="down">Move down</button><button type="button" data-card-move="left">Move to previous status</button><button type="button" data-card-move="right">Move to next status</button></div></details>
+      <details class="board-card-move"><summary aria-label="Move {{.Issue.Key}} without dragging">•••</summary><div><button type="button" data-card-move="up">Move up</button><button type="button" data-card-move="down">Move down</button><button type="button" data-card-move="left">Move to previous column</button><button type="button" data-card-move="right">Move to next column</button></div></details>
     </span>
   </div>
 </article>
@@ -695,7 +695,7 @@
 
 {{define "board_fragment"}}
 <div class="board" id="board" role="region" aria-label="{{.Board.Name}} board" data-board-ready="" data-swimlanes="{{if .HasSwimlanes}}assignee{{else}}none{{end}}">
-  <p id="board-keyboard-help" class="sr-only">Press the move button to pick up a card, use the arrow keys to move it, then press the button again to drop it. The card menu also provides movement without dragging.</p>
+  <p id="board-keyboard-help" class="sr-only">Press the move button to enable the arrow keys, then use them to move the card. Press Escape or the move button to exit. The card menu also provides movement without dragging.</p>
   <div class="board-column-labels">
     {{range .ColumnHeaders}}<div class="board-column-head{{if .OverLimit}} is-over-limit{{end}}" id="board-column-{{.StatusID}}" data-status="{{.StatusID}}" data-total="{{.TotalCount}}" data-limit="{{.Limit}}"{{if .OverLimit}} aria-describedby="board-limit-{{.StatusID}}"{{end}}>
       <h2><span class="lozenge lozenge-column">{{.Name}}</span> <span class="column-count">{{.VisibleCount}}</span>{{if $.HasFilters}}<span class="column-total">of {{.TotalCount}}</span>{{end}}</h2>

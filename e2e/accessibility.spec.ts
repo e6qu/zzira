@@ -255,7 +255,7 @@ test('board cards expose keyboard and non-drag movement controls without nested 
   await expect(moveButton).toHaveAttribute('aria-pressed', 'false');
 
   await card.locator('.board-card-move summary').click();
-  await expect(card.getByRole('button', { name: 'Move to next status' })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Move to next column' })).toBeVisible();
   const nestedInteractive = await card.evaluate((node) =>
     Array.from(node.querySelectorAll('a,button,summary')).filter((control) =>
       control.querySelector('a,button,summary'),

@@ -55,10 +55,10 @@ func TestPlanInferredDatesStayProjectedAndFollowScenarioAssignments(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.store.Pool.Exec(ctx, `UPDATE sprints SET start_date='2026-12-01',end_date='2026-12-11' WHERE id=$1`, sprint.ID); err != nil {
+	if _, err = f.store.Pool.Exec(ctx, `UPDATE sprints SET start_date='2026-12-01T00:00:00Z',end_date='2026-12-11T00:00:00Z' WHERE id=$1`, sprint.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.store.Pool.Exec(ctx, `UPDATE sprints SET start_date='2026-12-14',end_date='2026-12-24' WHERE id=$1`, alternate.ID); err != nil {
+	if _, err = f.store.Pool.Exec(ctx, `UPDATE sprints SET start_date='2026-12-14T00:00:00Z',end_date='2026-12-24T00:00:00Z' WHERE id=$1`, alternate.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = f.store.AddIssueToSprint(ctx, f.ownerID, ws, sprint.ID, issue.ID, "0"); err != nil {
@@ -226,7 +226,7 @@ func TestPlanAutoScheduleUsesLiveReleasesAndProtectsActiveSprints(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.store.Pool.Exec(ctx, `UPDATE sprints SET state='active',start_date='2026-10-05',end_date='2026-10-16' WHERE id=$1`, sprint.ID); err != nil {
+	if _, err = f.store.Pool.Exec(ctx, `UPDATE sprints SET state='active',start_date='2026-10-05T00:00:00Z',end_date='2026-10-16T00:00:00Z' WHERE id=$1`, sprint.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = f.store.AddIssueToSprint(ctx, f.ownerID, ws, sprint.ID, activeWork.ID, "0"); err != nil {

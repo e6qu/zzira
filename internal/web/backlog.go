@@ -268,6 +268,10 @@ func (h *Handler) MoveBacklogIssue(w http.ResponseWriter, r *http.Request, board
 		redirectBacklog(w, r, boardID, err.Error())
 		return
 	}
+	if errors.Is(err, store.ErrIssueConcurrentUpdate) {
+		redirectBacklog(w, r, boardID, "The work changed while you were moving it. Try again on the refreshed backlog.")
+		return
+	}
 	if err != nil {
 		log.Print("backlog: plan issue failed")
 		redirectBacklog(w, r, boardID, "The work item could not be moved.")
